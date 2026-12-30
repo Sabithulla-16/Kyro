@@ -1,0 +1,390 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../../core/providers/app_providers.dart';
+import '../../../core/theme/app_colors.dart';
+import '../../../core/theme/app_icons.dart';
+import '../../../core/theme/app_spacing.dart';
+import '../../../core/widgets/loading_skeleton.dart';
+import '../../../core/widgets/state_view.dart';
+import '../../../services/discovery/gguf_parser.dart';
+import '../../../services/discovery/hf_models.dart';
+import 'widgets/hf_model_card.dart';
+
+/// Screen 5 — Search & Filters.
+/// Shows **all** matching Hugging Face GGUF models by default, with a clear
+/// device suitability badge on every card so the user sees what fits their phone.
+class SearchFiltersScreen extends ConsumerStatefulWidget {
+  const SearchFiltersScreen({super.key, this.initialCategory});
+  final String? initialCategory;
+
+  @override
+  ConsumerState<SearchFiltersScreen> createState() =>
+      _SearchFiltersScreenState();
+}
+
+class _SearchFiltersScreenState extends ConsumerState<SearchFiltersScreen> {
+  final _controller = TextEditingController();
+  Timer? _debounce;
+
+  ModelKind? _kind;
+  String _paramBucket =
+      'all'; // Show ALL models by default with suitability badges
+  String _sort = 'downloads';
+  String _quantHint = 'all';
+
+  List<HfModelSummary> _results = const [];
+  bool _loading = false;
+  String? _error;
+  bool _searched = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.initialCategory == 'vision') _kind = ModelKind.vision;
+    if (widget.initialCategory == 'code') _kind = ModelKind.code;
+    if (widget.initialCategory == 'text') _kind = ModelKind.text;
+    _runSearch();
+  }
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _onQueryChanged(String value) {
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 420), _runSearch);
+  }
+
+  double _maxMobileParams(double totalRamGb) {
+    if (totalRamGb <= 0) return 4.0;
+    if (totalRamGb <= 4.5) return 1.8;
+    if (totalRamGb <= 6.5) return 3.5;
+    if (totalRamGb <= 8.5) return 4.5;
+    if (totalRamGb <= 12.5) return 8.5;
+    return 14.0;
+  }
+
+  String _buildSearchQuery() {
+    final parts = <String>[];
+    final q = _controller.text.trim();
+    if (q.isNotEmpty) {
+      parts.add(q);
+    } else if (_kind == ModelKind.vision) {
+      parts.add('vision');
+    } else if (_kind == ModelKind.code) {
+      parts.add('coder');
+    }
+    if (_quantHint != 'all') {
+      parts.add(_quantHint);
+    }
+    return parts.join(' ').trim();
+  }
+
+  Future<void> _runSearch() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+      _searched = true;
+    });
+
+    try {
+      final device = await ref.read(deviceHardwareInfoProvider.future);
+      final totalRamGb = device.totalRamBytes / (1024 * 1024 * 1024);
+      final maxMobileB = _maxMobileParams(totalRamGb);
+
+      final page = await ref
+          .read(hfDiscoveryServiceProvider)
+          .searchGgufModels(
+            query: _buildSearchQuery(),
+            kind: _kind,
+            sort: _sort,
+            limit: 60,
+          );
+
+      final filtered = page.items
+          .where((m) {
+            if (_kind != null && m.modelType != _kind) return false;
+            if (_paramBucket == 'all') return true;
+            final b = GgufParser.parseParamBillions(m.parameterCount);
+            if (b == null) return false;
+            return switch (_paramBucket) {
+              'mobile' => b <= maxMobileB,
+              'lt1' => b < 1.0,
+              '1to3' => b >= 1.0 && b <= 3.5,
+              '3to7' => b > 3.5 && b <= 7.5,
+              '7to13' => b > 7.5 && b <= 13.5,
+              'gt13' => b > 13.5,
+              _ => true,
+            };
+          })
+          .toList(growable: false);
+
+      if (!mounted) return;
+      setState(() {
+        _results = filtered;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString();
+        _loading = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final isOffline = ref.watch(isOfflineProvider).valueOrNull ?? false;
+    final totalRamBytes =
+        ref.watch(deviceHardwareInfoProvider).valueOrNull?.totalRamBytes ?? 0;
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Search Models')),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              AppSpacing.screen,
+              AppSpacing.xs,
+              AppSpacing.screen,
+              AppSpacing.md,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  controller: _controller,
+                  onChanged: _onQueryChanged,
+                  onSubmitted: (_) => _runSearch(),
+                  textInputAction: TextInputAction.search,
+                  decoration: InputDecoration(
+                    hintText: 'Search all GGUF models on Hugging Face…',
+                    prefixIcon: const Icon(AppIcons.search, size: AppIcons.md),
+                    suffixIcon: _controller.text.isNotEmpty
+                        ? IconButton(
+                            tooltip: 'Clear search',
+                            icon: const Icon(AppIcons.close, size: AppIcons.md),
+                            onPressed: () {
+                              _controller.clear();
+                              _runSearch();
+                            },
+                          )
+                        : null,
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.md),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      _FilterPill(
+                        label: 'All types',
+                        selected: _kind == null,
+                        onTap: () {
+                          setState(() => _kind = null);
+                          _runSearch();
+                        },
+                      ),
+                      const SizedBox(width: AppSpacing.sm),
+                      for (final k in ModelKind.values) ...[
+                        _FilterPill(
+                          label: k.name[0].toUpperCase() + k.name.substring(1),
+                          selected: _kind == k,
+                          onTap: () {
+                            setState(() => _kind = k);
+                            _runSearch();
+                          },
+                        ),
+                        const SizedBox(width: AppSpacing.sm),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      for (final bucket in const [
+                        ('all', 'All sizes'),
+                        ('mobile', 'Mobile Fit'),
+                        ('lt1', '<1B'),
+                        ('1to3', '1B–3B'),
+                        ('3to7', '3B–7B'),
+                        ('7to13', '7B–13B'),
+                        ('gt13', '13B+'),
+                      ]) ...[
+                        _FilterPill(
+                          label: bucket.$2,
+                          selected: _paramBucket == bucket.$1,
+                          onTap: () {
+                            setState(() => _paramBucket = bucket.$1);
+                            _runSearch();
+                          },
+                        ),
+                        const SizedBox(width: AppSpacing.sm),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                Row(
+                  children: [
+                    Text(
+                      'Sort:',
+                      style: Theme.of(
+                        context,
+                      ).textTheme.labelSmall?.copyWith(color: p.muted),
+                    ),
+                    const SizedBox(width: AppSpacing.sm),
+                    DropdownButton<String>(
+                      value: _sort,
+                      underline: const SizedBox.shrink(),
+                      items: const [
+                        DropdownMenuItem(
+                          value: 'downloads',
+                          child: Text('Most downloaded'),
+                        ),
+                        DropdownMenuItem(
+                          value: 'likes',
+                          child: Text('Most liked'),
+                        ),
+                        DropdownMenuItem(
+                          value: 'lastModified',
+                          child: Text('Recently updated'),
+                        ),
+                      ],
+                      onChanged: (v) {
+                        if (v == null) return;
+                        setState(() => _sort = v);
+                        _runSearch();
+                      },
+                    ),
+                    const Spacer(),
+                    DropdownButton<String>(
+                      value: _quantHint,
+                      underline: const SizedBox.shrink(),
+                      items: const [
+                        DropdownMenuItem(
+                          value: 'all',
+                          child: Text('Any quant'),
+                        ),
+                        DropdownMenuItem(
+                          value: 'Q4_K_M',
+                          child: Text('Q4_K_M'),
+                        ),
+                        DropdownMenuItem(
+                          value: 'Q5_K_M',
+                          child: Text('Q5_K_M'),
+                        ),
+                        DropdownMenuItem(value: 'Q8_0', child: Text('Q8_0')),
+                        DropdownMenuItem(
+                          value: 'IQ4_XS',
+                          child: Text('IQ4_XS'),
+                        ),
+                      ],
+                      onChanged: (v) {
+                        if (v == null) return;
+                        setState(() => _quantHint = v);
+                        _runSearch();
+                      },
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: _loading
+                ? const LoadingSkeletonList(itemCount: 5, itemHeight: 108)
+                : (isOffline && _results.isEmpty)
+                ? StateView.offline(onAction: _runSearch)
+                : _error != null
+                ? StateView.error(
+                    title: 'Search failed',
+                    message: _error,
+                    onAction: _runSearch,
+                  )
+                : _results.isEmpty && _searched
+                ? StateView.empty(
+                    title: 'No matching models',
+                    message:
+                        'Try switching to "All sizes" or broadening your search term.',
+                    actionLabel: 'Reset filters',
+                    onAction: () {
+                      setState(() {
+                        _paramBucket = 'all';
+                        _quantHint = 'all';
+                        _kind = null;
+                      });
+                      _runSearch();
+                    },
+                  )
+                : ListView.separated(
+                    padding: const EdgeInsets.fromLTRB(
+                      AppSpacing.screen,
+                      0,
+                      AppSpacing.screen,
+                      AppSpacing.xl,
+                    ),
+                    itemCount: _results.length,
+                    separatorBuilder: (_, _) =>
+                        const SizedBox(height: AppSpacing.md),
+                    itemBuilder: (context, i) {
+                      final m = _results[i];
+                      return HfModelCard(
+                        model: m,
+                        deviceTotalRamBytes: totalRamBytes,
+                        onTap: () => context.push(
+                          '/explore/model/${Uri.encodeComponent(m.owner)}/${Uri.encodeComponent(m.name)}',
+                        ),
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _FilterPill extends StatelessWidget {
+  const _FilterPill({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    return ChoiceChip(
+      label: Text(
+        label,
+        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+          color: selected ? p.onPrimary : p.secondary,
+        ),
+      ),
+      selected: selected,
+      onSelected: (_) => onTap(),
+      showCheckmark: false,
+      selectedColor: p.primary,
+      backgroundColor: p.surface,
+      side: BorderSide(color: selected ? p.primary : p.border),
+      visualDensity: VisualDensity.compact,
+    );
+  }
+}
