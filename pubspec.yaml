@@ -55,6 +55,7 @@ dependencies:
   flutter_markdown_plus: ^1.2.0
   highlight: ^0.7.0
   markdown: ^7.4.0
+  flutter_svg: ^2.3.4
   flutter_math_fork: ^0.7.4
   lucide_icons_flutter: ^4.0.5
 
@@ -84,6 +85,8 @@ flutter:
 
   assets:
     - assets/images/processor_hero.png
+    - assets/images/kyro_logo.svg
+    - assets/images/kyro_icon.png
 
   fonts:
     - family: Inter

@@ -4,10 +4,10 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/providers/app_providers.dart';
 import '../../../core/theme/app_colors.dart';
-import '../../../core/theme/app_icons.dart';
 import '../../../core/theme/app_motion.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/utils/app_logger.dart';
+import '../../../core/widgets/kyro_logo.dart';
 
 /// Refined Warm Titanium splash screen held for ~2.5 seconds while startup
 /// database recovery runs in parallel. Respects reduced-motion settings.
@@ -89,19 +89,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Container(
-                      width: 72,
-                      height: 72,
-                      decoration: BoxDecoration(
-                        color: p.primarySoft,
-                        borderRadius: AppRadii.cardLgBorder,
-                        border: Border.all(
-                          color: p.primary.withValues(alpha: 0.5),
-                          width: 1.2,
-                        ),
-                      ),
-                      child: Icon(AppIcons.cpu, color: p.primary, size: 34),
-                    ),
+                    const KyroLogo(size: 84),
                     const SizedBox(height: AppSpacing.xl),
                     Text('LocalMind', style: textTheme.displaySmall),
                     const SizedBox(height: AppSpacing.xs),

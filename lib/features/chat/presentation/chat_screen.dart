@@ -19,6 +19,7 @@ import '../../../core/theme/app_motion.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../core/widgets/app_toast.dart';
+import '../../../core/widgets/kyro_logo.dart';
 import '../../../core/widgets/model_loader_helper.dart';
 import '../../../core/widgets/permission_dialog.dart';
 import '../../../services/inference/inference_service.dart';
@@ -631,18 +632,7 @@ class _EmptyChatView extends StatelessWidget {
       padding: const EdgeInsets.all(AppSpacing.screen),
       children: [
         const SizedBox(height: AppSpacing.xl),
-        Center(
-          child: Container(
-            width: 56,
-            height: 56,
-            decoration: BoxDecoration(
-              color: p.primarySoft,
-              borderRadius: AppRadii.cardBorder,
-              border: Border.all(color: p.primary.withValues(alpha: 0.4)),
-            ),
-            child: Icon(AppIcons.cpu, color: p.primary, size: AppIcons.xl),
-          ),
-        ),
+        Center(child: const KyroLogo(size: 56)),
         const SizedBox(height: AppSpacing.lg),
         Text(
           'What can I help you with?',
@@ -796,7 +786,7 @@ class _MessageBubble extends StatelessWidget {
         children: [
           Row(
             children: [
-              Icon(AppIcons.cpu, size: AppIcons.sm, color: p.primary),
+              const KyroLogo(size: 18),
               const SizedBox(width: 6),
               Text(
                 modelName ?? 'LocalMind',

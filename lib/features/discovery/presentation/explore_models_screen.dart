@@ -6,6 +6,7 @@ import '../../../core/providers/app_providers.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_icons.dart';
 import '../../../core/theme/app_spacing.dart';
+import '../../../core/widgets/kyro_logo.dart';
 import '../../../core/widgets/loading_skeleton.dart';
 import '../../../core/widgets/state_view.dart';
 import '../../../core/widgets/status_pill.dart';
@@ -113,7 +114,7 @@ class _ExploreModelsScreenState extends ConsumerState<ExploreModelsScreen> {
       appBar: AppBar(
         title: Row(
           children: [
-            Icon(AppIcons.cpu, color: p.primary, size: AppIcons.lg),
+            const KyroLogo(size: 26),
             const SizedBox(width: AppSpacing.sm),
             const Text('LocalMind'),
           ],

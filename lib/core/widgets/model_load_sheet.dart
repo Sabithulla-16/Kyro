@@ -4,6 +4,7 @@ import '../theme/app_colors.dart';
 import '../theme/app_icons.dart';
 import '../theme/app_spacing.dart';
 import '../theme/app_typography.dart';
+import 'kyro_logo.dart';
 
 /// Displays model loading progress or actionable failure recovery.
 class ModelLoadSheet extends StatelessWidget {
@@ -47,11 +48,9 @@ class ModelLoadSheet extends StatelessWidget {
           children: [
             Row(
               children: [
-                Icon(
-                  hasError ? AppIcons.error : AppIcons.cpu,
-                  color: hasError ? p.error : p.primary,
-                  size: AppIcons.lg,
-                ),
+                hasError
+                    ? Icon(AppIcons.error, color: p.error, size: AppIcons.lg)
+                    : const KyroLogo(size: 24),
                 const SizedBox(width: AppSpacing.md),
                 Expanded(
                   child: Column(

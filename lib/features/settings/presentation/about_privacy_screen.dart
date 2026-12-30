@@ -8,6 +8,7 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_icons.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/app_typography.dart';
+import '../../../core/widgets/kyro_logo.dart';
 
 /// Screen 17 — About & Privacy
 class AboutPrivacyScreen extends ConsumerWidget {
@@ -31,16 +32,7 @@ class AboutPrivacyScreen extends ConsumerWidget {
           Center(
             child: Column(
               children: [
-                Container(
-                  width: 56,
-                  height: 56,
-                  decoration: BoxDecoration(
-                    color: p.primarySoft,
-                    borderRadius: AppRadii.cardLgBorder,
-                    border: Border.all(color: p.primary.withValues(alpha: 0.4)),
-                  ),
-                  child: Icon(AppIcons.cpu, color: p.primary, size: 28),
-                ),
+                const KyroLogo(size: 64),
                 const SizedBox(height: AppSpacing.md),
                 Text(
                   'LocalMind',

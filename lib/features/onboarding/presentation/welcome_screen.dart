@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_icons.dart';
 import '../../../core/theme/app_spacing.dart';
+import '../../../core/widgets/kyro_logo.dart';
 
 /// Screen 1 — Welcome
 class WelcomeScreen extends StatelessWidget {
@@ -36,7 +37,7 @@ class WelcomeScreen extends StatelessWidget {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Icon(AppIcons.cpu, color: p.primary, size: 22),
+                    const KyroLogo(size: 26),
                     const SizedBox(width: AppSpacing.sm),
                     Text('LocalMind', style: textTheme.titleMedium),
                   ],
