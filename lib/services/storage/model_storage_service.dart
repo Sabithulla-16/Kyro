@@ -143,8 +143,13 @@ class ModelStorageService {
       '_',
     );
     final stamp = DateTime.now().microsecondsSinceEpoch;
-    final dest = File(p.join(dir.path, '${stamp}_$rawName'));
-    return source.copy(dest.path);
+    var candidate = File(p.join(dir.path, '${stamp}_$rawName'));
+    var counter = 0;
+    while (await candidate.exists()) {
+      counter++;
+      candidate = File(p.join(dir.path, '${stamp}_${counter}_$rawName'));
+    }
+    return source.copy(candidate.path);
   }
 
   /// Safely deletes a list of attachment files from disk.

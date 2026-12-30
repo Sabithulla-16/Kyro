@@ -132,74 +132,108 @@ class _ImageUnderstandingScreenState
       return;
     }
 
-    final ok = await loadModelWithSheet(context, ref, visionModel);
-    if (!ok || !mounted) return;
-
-    final db = ref.read(databaseProvider);
-    final storage = ref.read(modelStorageServiceProvider);
-    final inference = ref.read(inferenceServiceProvider);
-    final persisted = await storage.copyAttachmentFile(_imageFile!);
-    final question = _questionController.text.trim().isEmpty
-        ? 'Describe what you see in this image.'
-        : _questionController.text.trim();
-
-    final convId = _uuid.v4();
-    final msgId = _uuid.v4();
-    final now = DateTime.now();
-    await db
-        .into(db.conversations)
-        .insert(
-          ConversationsCompanion.insert(
-            id: convId,
-            title: question.length > 42
-                ? '${question.substring(0, 42)}…'
-                : question,
-            activeModelId: Value(visionModel.id),
-            createdAt: now,
-            updatedAt: now,
-          ),
-        );
-    await db
-        .into(db.messages)
-        .insert(
-          MessagesCompanion.insert(
-            id: msgId,
-            conversationId: convId,
-            role: 'user',
-            content: question,
-            createdAt: now,
-            modelName: Value(visionModel.modelName),
-          ),
-        );
-    await db
-        .into(db.attachments)
-        .insert(
-          AttachmentsCompanion.insert(
-            id: _uuid.v4(),
-            messageId: msgId,
-            filePath: persisted.path,
-            filename: persisted.path.split(Platform.pathSeparator).last,
-            mimeType: 'image/jpeg',
-            fileSize: Value(await persisted.length()),
-          ),
-        );
-
-    final settings = await db.getInferenceSettings(modelId: visionModel.id);
-    final customSys = await db.getSetting(KyroSystemPrompt.settingsKey);
-    final systemPrompt = KyroSystemPrompt.build(
-      customTemplate: customSys,
-      loadedAtDate: inference.loadedAtDate,
-      includeVision: inference.hasVision,
-    );
-
-    final buf = StringBuffer();
-    final start = DateTime.now();
+    // Acquire in-flight guard before async model loading and DB setup.
     setState(() {
       _analyzing = true;
       _stopping = false;
       _result = '';
       _error = null;
     });
+
+    final ok = await loadModelWithSheet(context, ref, visionModel);
+    if (!ok || !mounted) {
+      if (mounted) setState(() => _analyzing = false);
+      return;
+    }
+
+    final inference = ref.read(inferenceServiceProvider);
+    if (!inference.hasVision) {
+      if (mounted) {
+        setState(() {
+          _analyzing = false;
+          _error =
+              'Vision runtime failed to initialize for this projector. Check model files and retry.';
+        });
+      }
+      return;
+    }
+
+    final db = ref.read(databaseProvider);
+    final storage = ref.read(modelStorageServiceProvider);
+    File? persisted;
+    final convId = _uuid.v4();
+    final msgId = _uuid.v4();
+    final now = DateTime.now();
+    final question = _questionController.text.trim().isEmpty
+        ? 'Describe what you see in this image.'
+        : _questionController.text.trim();
+
+    try {
+      persisted = await storage.copyAttachmentFile(_imageFile!);
+      final persistedFile = persisted;
+      final size = await persistedFile.length();
+      await db.transaction(() async {
+        await db
+            .into(db.conversations)
+            .insert(
+              ConversationsCompanion.insert(
+                id: convId,
+                title: question.length > 42
+                    ? '${question.substring(0, 42)}…'
+                    : question,
+                activeModelId: Value(visionModel.id),
+                createdAt: now,
+                updatedAt: now,
+              ),
+            );
+        await db
+            .into(db.messages)
+            .insert(
+              MessagesCompanion.insert(
+                id: msgId,
+                conversationId: convId,
+                role: 'user',
+                content: question,
+                createdAt: now,
+                modelName: Value(visionModel.modelName),
+              ),
+            );
+        await db
+            .into(db.attachments)
+            .insert(
+              AttachmentsCompanion.insert(
+                id: _uuid.v4(),
+                messageId: msgId,
+                filePath: persistedFile.path,
+                filename: persistedFile.path.split(Platform.pathSeparator).last,
+                mimeType: 'image/jpeg',
+                fileSize: Value(size),
+              ),
+            );
+      });
+    } catch (e) {
+      if (persisted != null) {
+        await storage.deleteFiles([persisted.path]);
+      }
+      if (mounted) {
+        setState(() {
+          _analyzing = false;
+          _error = 'Could not prepare image for analysis: $e';
+        });
+      }
+      return;
+    }
+
+    final settings = await db.getInferenceSettings(modelId: visionModel.id);
+    final customSys = await db.getSetting(KyroSystemPrompt.settingsKey);
+    final systemPrompt = KyroSystemPrompt.build(
+      customTemplate: customSys,
+      loadedAtDate: inference.loadedAtDate,
+      includeVision: true,
+    );
+
+    final buf = StringBuffer();
+    final start = DateTime.now();
 
     _sub = inference
         .generateStream(
@@ -221,58 +255,70 @@ class _ImageUnderstandingScreenState
             if (mounted) setState(() => _result = buf.toString());
           },
           onError: (Object err) async {
-            if (buf.isNotEmpty) {
-              await db
-                  .into(db.messages)
-                  .insert(
-                    MessagesCompanion.insert(
-                      id: _uuid.v4(),
-                      conversationId: convId,
-                      role: 'assistant',
-                      content: buf.toString().trim(),
-                      createdAt: DateTime.now(),
-                      generationDurationMs: Value(
-                        DateTime.now().difference(start).inMilliseconds,
+            try {
+              if (buf.isNotEmpty) {
+                await db
+                    .into(db.messages)
+                    .insert(
+                      MessagesCompanion.insert(
+                        id: _uuid.v4(),
+                        conversationId: convId,
+                        role: 'assistant',
+                        content: buf.toString().trim(),
+                        createdAt: DateTime.now(),
+                        generationDurationMs: Value(
+                          DateTime.now().difference(start).inMilliseconds,
+                        ),
+                        modelName: Value(visionModel.modelName),
                       ),
-                      modelName: Value(visionModel.modelName),
-                    ),
-                  );
+                    );
+              }
+            } finally {
+              if (mounted) {
+                setState(() {
+                  _analyzing = false;
+                  _stopping = false;
+                  _error = err.toString().replaceFirst('Exception: ', '');
+                });
+              }
             }
-            if (!mounted) return;
-            setState(() {
-              _analyzing = false;
-              _stopping = false;
-              _error = err.toString().replaceFirst('Exception: ', '');
-            });
           },
           onDone: () async {
-            final metrics = inference.lastMetrics;
-            if (buf.isNotEmpty) {
-              await db
-                  .into(db.messages)
-                  .insert(
-                    MessagesCompanion.insert(
-                      id: _uuid.v4(),
-                      conversationId: convId,
-                      role: 'assistant',
-                      content: buf.toString().trim(),
-                      createdAt: DateTime.now(),
-                      generationDurationMs: Value(
-                        metrics.generationDurationMs > 0
-                            ? metrics.generationDurationMs
-                            : DateTime.now().difference(start).inMilliseconds,
+            String? saveError;
+            try {
+              final metrics = inference.lastMetrics;
+              if (buf.isNotEmpty) {
+                await db
+                    .into(db.messages)
+                    .insert(
+                      MessagesCompanion.insert(
+                        id: _uuid.v4(),
+                        conversationId: convId,
+                        role: 'assistant',
+                        content: buf.toString().trim(),
+                        createdAt: DateTime.now(),
+                        generationDurationMs: Value(
+                          metrics.generationDurationMs > 0
+                              ? metrics.generationDurationMs
+                              : DateTime.now().difference(start).inMilliseconds,
+                        ),
+                        tokenCount: Value(metrics.generatedTokens),
+                        modelName: Value(visionModel.modelName),
                       ),
-                      tokenCount: Value(metrics.generatedTokens),
-                      modelName: Value(visionModel.modelName),
-                    ),
-                  );
-              ref.read(activeConversationIdProvider.notifier).state = convId;
+                    );
+                ref.read(activeConversationIdProvider.notifier).state = convId;
+              }
+            } catch (e) {
+              saveError = 'Reply could not be saved: $e';
+            } finally {
+              if (mounted) {
+                setState(() {
+                  _analyzing = false;
+                  _stopping = false;
+                  if (saveError != null) _error = saveError;
+                });
+              }
             }
-            if (!mounted) return;
-            setState(() {
-              _analyzing = false;
-              _stopping = false;
-            });
           },
         );
   }

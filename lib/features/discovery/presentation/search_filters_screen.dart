@@ -342,7 +342,7 @@ class _SearchFiltersScreenState extends ConsumerState<SearchFiltersScreen> {
                     message: _error,
                     onAction: () => _runSearch(refresh: true),
                   )
-                : _results.isEmpty && _searched
+                : _results.isEmpty && _searched && _nextUrl == null
                 ? StateView.empty(
                     title: 'No matching models',
                     message:

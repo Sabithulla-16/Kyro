@@ -183,10 +183,25 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     required String modelName,
     required int durationMs,
     required int tokenCount,
+    String? replaceMessageId,
   }) async {
     final trimmed = content.trim();
     if (trimmed.isEmpty) return;
     final db = ref.read(databaseProvider);
+    if (replaceMessageId != null) {
+      await (db.update(
+        db.messages,
+      )..where((m) => m.id.equals(replaceMessageId))).write(
+        MessagesCompanion(
+          content: Value(trimmed),
+          createdAt: Value(DateTime.now()),
+          generationDurationMs: Value(durationMs),
+          tokenCount: Value(tokenCount),
+          modelName: Value(modelName),
+        ),
+      );
+      return;
+    }
     await db
         .into(db.messages)
         .insert(
@@ -218,14 +233,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     required String convId,
     required Model activeModel,
     String? imagePath,
+    String? replaceMessageId,
   }) async {
     final db = ref.read(databaseProvider);
     final inference = ref.read(inferenceServiceProvider);
-    final historyRows =
+    final allHistory =
         await (db.select(db.messages)
               ..where((m) => m.conversationId.equals(convId))
               ..orderBy([(m) => OrderingTerm.asc(m.createdAt)]))
             .get();
+    final historyRows = replaceMessageId == null
+        ? allHistory
+        : allHistory.where((m) => m.id != replaceMessageId).toList();
 
     final settings = await db.getInferenceSettings(modelId: activeModel.id);
     final customSys = await db.getSetting(KyroSystemPrompt.settingsKey);
@@ -292,7 +311,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           onError: (Object err) async {
             final elapsed = DateTime.now().difference(start).inMilliseconds;
             final metrics = inference.lastMetrics;
-            // Preserve partial reply even on errors.
+            // Preserve partial reply (or keep original when regenerating with no output).
             await _persistPartialReply(
               convId: convId,
               content: capturedBuffer.toString(),
@@ -301,6 +320,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                   ? metrics.generationDurationMs
                   : elapsed,
               tokenCount: metrics.generatedTokens,
+              replaceMessageId: replaceMessageId,
             );
             if (!mounted) return;
             setState(() {
@@ -322,6 +342,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                   ? metrics.generationDurationMs
                   : elapsed,
               tokenCount: metrics.generatedTokens,
+              replaceMessageId: replaceMessageId,
             );
             if (!mounted) return;
             setState(() {
@@ -468,10 +489,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     if (!ok || !mounted) return;
 
     final db = ref.read(databaseProvider);
-    await (db.delete(
-      db.messages,
-    )..where((m) => m.id.equals(assistantMessage.id))).go();
-
     String? originalImagePath;
     if (previousUserMessage != null) {
       final atts = await db.getAttachmentsForMessage(previousUserMessage.id);
@@ -480,10 +497,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       }
     }
 
+    // Keep the saved reply until usable replacement output arrives.
     await _runGeneration(
       convId: convId,
       activeModel: activeModel,
       imagePath: originalImagePath,
+      replaceMessageId: assistantMessage.id,
     );
   }
 
@@ -714,7 +733,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                             onShare: () => SharePlus.instance.share(
                               ShareParams(text: msg.content),
                             ),
-                            onRegenerate: msg.role == 'assistant'
+                            onRegenerate:
+                                msg.role == 'assistant' && i == msgs.length - 1
                                 ? () => _regenerateReply(
                                     convId: convId,
                                     assistantMessage: msg,

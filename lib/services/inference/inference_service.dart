@@ -38,7 +38,7 @@ class GenerationRequest {
     required this.messages,
     this.systemPrompt,
     this.imagePath,
-    this.contextLength = 4096,
+    this.contextLength,
     this.maxTokens = 512,
     this.temperature = 0.7,
     this.topP = 0.9,
@@ -49,7 +49,7 @@ class GenerationRequest {
   final List<({String role, String content})> messages;
   final String? systemPrompt;
   final String? imagePath;
-  final int contextLength;
+  final int? contextLength;
   final int maxTokens;
   final double temperature;
   final double topP;
@@ -238,6 +238,10 @@ class InferenceService {
       kept.insert(0, turn);
       used += t;
     }
+    // Ensure trimmed history never starts with an orphaned assistant turn.
+    while (kept.length > 1 && kept.first.role == 'assistant') {
+      kept.removeAt(0);
+    }
     return kept;
   }
 
@@ -262,8 +266,9 @@ class InferenceService {
       trimmedTurns = trimMessagesToBudget(
         turns: request.messages,
         systemPrompt: request.systemPrompt,
-        contextLength: request.contextLength > 0
-            ? request.contextLength
+        contextLength:
+            (request.contextLength != null && request.contextLength! > 0)
+            ? request.contextLength!
             : _loadedContextLength,
         reserveForReply: request.maxTokens,
         hasImage: hasImage,
