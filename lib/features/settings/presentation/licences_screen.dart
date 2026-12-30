@@ -7,7 +7,7 @@ class LicencesScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return const LicensePage(
-      applicationName: 'LocalMind',
+      applicationName: 'Kyro',
       applicationLegalese:
           'Includes llama.cpp (MIT), Inter (OFL-1.1), JetBrains Mono (OFL-1.1), and Flutter packages.',
     );

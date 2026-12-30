@@ -121,6 +121,11 @@ typedef LmGenerateWithImageDart =
       ffi.Pointer<ffi.NativeFunction<LmTokenCallbackNative>> callback,
     );
 
+typedef LmCountTokensC =
+    ffi.Int32 Function(ffi.Pointer<Utf8> text, ffi.Int32 addSpecial);
+typedef LmCountTokensDart =
+    int Function(ffi.Pointer<Utf8> text, int addSpecial);
+
 typedef LmGetMetricsC = ffi.Void Function(ffi.Pointer<LmMetricsNative> out);
 typedef LmGetMetricsDart = void Function(ffi.Pointer<LmMetricsNative> out);
 
@@ -151,6 +156,9 @@ class LocalMindLlamaBindings {
       getMetrics = _lib.lookupFunction<LmGetMetricsC, LmGetMetricsDart>(
         'lm_get_metrics',
       ),
+      countTokens = _lib.lookupFunction<LmCountTokensC, LmCountTokensDart>(
+        'lm_count_tokens',
+      ),
       lastError = _lib.lookupFunction<LmStrC, LmStrDart>('lm_last_error');
 
   // ignore: unused_field
@@ -168,6 +176,7 @@ class LocalMindLlamaBindings {
   final LmGenerateWithImageDart generateWithImage;
   final LmVoidDart cancel;
   final LmGetMetricsDart getMetrics;
+  final LmCountTokensDart countTokens;
   final LmStrDart lastError;
 
   static LocalMindLlamaBindings? tryOpen() {

@@ -52,7 +52,7 @@ abstract final class PermissionDialogs {
           icon: Icon(AppIcons.lock, color: p.warning, size: AppIcons.xl),
           title: Text('$permissionName access denied'),
           content: Text(
-            'LocalMind does not have permission to use $permissionName. '
+            'Kyro does not have permission to use $permissionName. '
             'You can enable it in Android Settings whenever you want to use this feature.',
             style: Theme.of(ctx).textTheme.bodySmall?.copyWith(height: 1.45),
           ),

@@ -13,6 +13,7 @@ import '../../../core/theme/app_spacing.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/app_toast.dart';
 import '../../../core/widgets/confirm_delete_sheet.dart';
+import '../../../core/widgets/kyro_menu.dart';
 import '../../../core/widgets/model_loader_helper.dart';
 import '../../../core/widgets/state_view.dart';
 import '../../../core/widgets/status_pill.dart';
@@ -204,7 +205,25 @@ class MyModelsScreen extends ConsumerWidget {
                                 tone: StatusTone.success,
                                 showDot: true,
                               ),
-                            PopupMenuButton<String>(
+                            KyroMenuButton<String>(
+                              items: const [
+                                KyroMenuItem(
+                                  value: 'details',
+                                  label: 'View details',
+                                  icon: AppIcons.info,
+                                ),
+                                KyroMenuItem(
+                                  value: 'rename',
+                                  label: 'Rename',
+                                  icon: AppIcons.newChat,
+                                ),
+                                KyroMenuItem(
+                                  value: 'delete',
+                                  label: 'Delete',
+                                  icon: AppIcons.trash,
+                                  isDestructive: true,
+                                ),
+                              ],
                               onSelected: (value) {
                                 if (value == 'rename') {
                                   _renameModel(context, ref, m);
@@ -219,20 +238,6 @@ class MyModelsScreen extends ConsumerWidget {
                                   }
                                 }
                               },
-                              itemBuilder: (_) => const [
-                                PopupMenuItem(
-                                  value: 'details',
-                                  child: Text('View details'),
-                                ),
-                                PopupMenuItem(
-                                  value: 'rename',
-                                  child: Text('Rename'),
-                                ),
-                                PopupMenuItem(
-                                  value: 'delete',
-                                  child: Text('Delete'),
-                                ),
-                              ],
                             ),
                           ],
                         ),

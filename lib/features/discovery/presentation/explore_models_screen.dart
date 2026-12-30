@@ -12,10 +12,10 @@ import '../../../core/widgets/state_view.dart';
 import '../../../core/widgets/status_pill.dart';
 import '../../../services/discovery/gguf_parser.dart';
 import '../../../services/discovery/hf_models.dart';
+import '../../../services/storage/device_info_service.dart';
 import 'widgets/hf_model_card.dart';
 
-/// Screen 4 — Explore Models (prioritises models suited to this Android device
-/// and shows a suitability badge on every card).
+/// Screen 4 — Explore Models (ignores stale responses when categories change quickly).
 class ExploreModelsScreen extends ConsumerStatefulWidget {
   const ExploreModelsScreen({super.key});
 
@@ -31,6 +31,7 @@ class _ExploreModelsScreenState extends ConsumerState<ExploreModelsScreen> {
   bool _loading = true;
   bool _loadingMore = false;
   String? _error;
+  int _requestSeq = 0;
 
   @override
   void initState() {
@@ -48,6 +49,7 @@ class _ExploreModelsScreenState extends ConsumerState<ExploreModelsScreen> {
   }
 
   Future<void> _load({bool refresh = false}) async {
+    final seq = ++_requestSeq;
     if (refresh) {
       setState(() {
         _loading = true;
@@ -72,6 +74,9 @@ class _ExploreModelsScreenState extends ConsumerState<ExploreModelsScreen> {
             nextUrl: refresh ? null : _nextUrl,
           );
 
+      // Ignore stale responses if the user switched category tabs mid-flight.
+      if (!mounted || seq != _requestSeq) return;
+
       final fitted = <HfModelSummary>[];
       final other = <HfModelSummary>[];
       for (final m in page.items) {
@@ -84,7 +89,6 @@ class _ExploreModelsScreenState extends ConsumerState<ExploreModelsScreen> {
       }
       final ranked = fitted.isNotEmpty ? [...fitted, ...other] : page.items;
 
-      if (!mounted) return;
       setState(() {
         _items = refresh ? ranked : [..._items, ...ranked];
         _nextUrl = page.nextUrl;
@@ -93,9 +97,9 @@ class _ExploreModelsScreenState extends ConsumerState<ExploreModelsScreen> {
         _error = null;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || seq != _requestSeq) return;
       setState(() {
-        _error = e.toString();
+        _error = e.toString().replaceFirst('Exception: ', '');
         _loading = false;
         _loadingMore = false;
       });
@@ -108,18 +112,23 @@ class _ExploreModelsScreenState extends ConsumerState<ExploreModelsScreen> {
     final textTheme = Theme.of(context).textTheme;
     final isOffline = ref.watch(isOfflineProvider).valueOrNull ?? false;
     final deviceAsync = ref.watch(deviceHardwareInfoProvider);
-    final totalRamBytes = deviceAsync.valueOrNull?.totalRamBytes ?? 0;
+    final deviceInfo = deviceAsync.valueOrNull;
 
     return Scaffold(
       appBar: AppBar(
-        title: Row(
+        title: const Row(
           children: [
-            const KyroLogo(size: 26),
-            const SizedBox(width: AppSpacing.sm),
-            const Text('LocalMind'),
+            KyroLogo(size: 26),
+            SizedBox(width: AppSpacing.sm),
+            Text('Kyro'),
           ],
         ),
         actions: [
+          IconButton(
+            tooltip: 'My Models',
+            icon: const Icon(AppIcons.layers, size: AppIcons.md),
+            onPressed: () => context.push('/models'),
+          ),
           IconButton(
             tooltip: 'Search models',
             icon: const Icon(AppIcons.search, size: AppIcons.lg),
@@ -220,13 +229,13 @@ class _ExploreModelsScreenState extends ConsumerState<ExploreModelsScreen> {
               ],
             ),
           ),
-          Expanded(child: _buildBody(isOffline, totalRamBytes)),
+          Expanded(child: _buildBody(isOffline, deviceInfo)),
         ],
       ),
     );
   }
 
-  Widget _buildBody(bool isOffline, int totalRamBytes) {
+  Widget _buildBody(bool isOffline, DeviceHardwareInfo? deviceInfo) {
     if (_loading) {
       return const LoadingSkeletonList(itemCount: 5, itemHeight: 118);
     }
@@ -234,7 +243,7 @@ class _ExploreModelsScreenState extends ConsumerState<ExploreModelsScreen> {
       return StateView.offline(
         onAction: () => _load(refresh: true),
         secondaryLabel: 'Open My Models',
-        onSecondary: () => context.go('/models'),
+        onSecondary: () => context.push('/models'),
       );
     }
     if (_error != null && _items.isEmpty) {
@@ -243,7 +252,7 @@ class _ExploreModelsScreenState extends ConsumerState<ExploreModelsScreen> {
         message: _error,
         onAction: () => _load(refresh: true),
         secondaryLabel: 'Open My Models',
-        onSecondary: () => context.go('/models'),
+        onSecondary: () => context.push('/models'),
       );
     }
     if (_items.isEmpty) {
@@ -287,7 +296,7 @@ class _ExploreModelsScreenState extends ConsumerState<ExploreModelsScreen> {
           return HfModelCard(
             model: model,
             featured: index == 0,
-            deviceTotalRamBytes: totalRamBytes,
+            deviceInfo: deviceInfo,
             onTap: () => context.push(
               '/explore/model/${Uri.encodeComponent(model.owner)}/${Uri.encodeComponent(model.name)}',
             ),

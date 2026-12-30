@@ -508,4 +508,18 @@ LM_EXPORT const char* lm_last_error(void) {
     return g_state.last_error.c_str();
 }
 
+LM_EXPORT int32_t lm_count_tokens(const char* text, int32_t add_special) {
+    if (text == nullptr) return 0;
+    std::lock_guard<std::mutex> lock(g_state.mutex);
+    if (g_state.model == nullptr) {
+        return -1;
+    }
+    const llama_vocab* vocab = llama_model_get_vocab(g_state.model);
+    const int32_t len = static_cast<int32_t>(std::strlen(text));
+    if (len == 0) return 0;
+    // Negative return from llama_tokenize with buffer=nullptr gives -needed_tokens.
+    int32_t n = llama_tokenize(vocab, text, len, nullptr, 0, add_special != 0, true);
+    return n < 0 ? -n : n;
+}
+
 }  // extern "C"

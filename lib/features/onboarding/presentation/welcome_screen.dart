@@ -39,7 +39,7 @@ class WelcomeScreen extends StatelessWidget {
                   children: [
                     const KyroLogo(size: 26),
                     const SizedBox(width: AppSpacing.sm),
-                    Text('LocalMind', style: textTheme.titleMedium),
+                    Text('Kyro', style: textTheme.titleMedium),
                   ],
                 ),
                 const SizedBox(height: AppSpacing.lg),

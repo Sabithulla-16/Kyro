@@ -133,4 +133,31 @@ class ModelStorageService {
     }
     return freed;
   }
+
+  /// Copies a picked attachment into app-private `attachmentsDir` so it
+  /// survives OS cache cleanups and can be deleted cleanly with its chat.
+  Future<File> copyAttachmentFile(File source, {String? preferredName}) async {
+    final dir = await attachmentsDir;
+    final rawName = (preferredName ?? p.basename(source.path)).replaceAll(
+      RegExp(r'[^a-zA-Z0-9._-]'),
+      '_',
+    );
+    final stamp = DateTime.now().microsecondsSinceEpoch;
+    final dest = File(p.join(dir.path, '${stamp}_$rawName'));
+    return source.copy(dest.path);
+  }
+
+  /// Safely deletes a list of attachment files from disk.
+  Future<void> deleteFiles(Iterable<String> paths) async {
+    for (final filePath in paths) {
+      try {
+        final f = File(filePath);
+        if (await f.exists()) {
+          await f.delete();
+        }
+      } catch (_) {
+        // Ignore already-deleted or unreadable files.
+      }
+    }
+  }
 }

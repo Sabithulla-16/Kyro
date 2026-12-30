@@ -59,7 +59,7 @@ class _InitialSetupScreenState extends ConsumerState<InitialSetupScreen> {
             Text('Make it yours', style: textTheme.headlineSmall),
             const SizedBox(height: AppSpacing.xs),
             Text(
-              'Choose how LocalMind looks and behaves. You can change these anytime in Settings.',
+              'Choose how Kyro looks and behaves. You can change these anytime in Settings.',
               style: textTheme.bodySmall?.copyWith(color: p.muted),
             ),
             const SizedBox(height: AppSpacing.xl),

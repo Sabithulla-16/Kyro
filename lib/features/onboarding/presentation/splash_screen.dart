@@ -91,7 +91,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
                   children: [
                     const KyroLogo(size: 84),
                     const SizedBox(height: AppSpacing.xl),
-                    Text('LocalMind', style: textTheme.displaySmall),
+                    Text('Kyro', style: textTheme.displaySmall),
                     const SizedBox(height: AppSpacing.xs),
                     Text(
                       'Intelligence. Without limits.',

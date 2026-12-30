@@ -24,32 +24,40 @@ class AppShell extends StatelessWidget {
     final p = context.palette;
     final currentIndex = navigationShell.currentIndex;
 
-    return Scaffold(
-      body: navigationShell,
-      bottomNavigationBar: Container(
-        decoration: BoxDecoration(
-          color: p.surface,
-          border: Border(top: BorderSide(color: p.border)),
-        ),
-        child: SafeArea(
-          top: false,
-          child: SizedBox(
-            height: AppSpacing.bottomNavHeight,
-            child: Row(
-              children: [
-                for (var i = 0; i < _items.length; i++)
-                  Expanded(
-                    child: _NavTile(
-                      label: _items[i].label,
-                      icon: _items[i].icon,
-                      selected: currentIndex == i,
-                      onTap: () => navigationShell.goBranch(
-                        i,
-                        initialLocation: i == currentIndex,
+    return PopScope(
+      canPop: currentIndex == 0,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && currentIndex != 0) {
+          navigationShell.goBranch(0, initialLocation: false);
+        }
+      },
+      child: Scaffold(
+        body: navigationShell,
+        bottomNavigationBar: Container(
+          decoration: BoxDecoration(
+            color: p.surface,
+            border: Border(top: BorderSide(color: p.border)),
+          ),
+          child: SafeArea(
+            top: false,
+            child: SizedBox(
+              height: AppSpacing.bottomNavHeight,
+              child: Row(
+                children: [
+                  for (var i = 0; i < _items.length; i++)
+                    Expanded(
+                      child: _NavTile(
+                        label: _items[i].label,
+                        icon: _items[i].icon,
+                        selected: currentIndex == i,
+                        onTap: () => navigationShell.goBranch(
+                          i,
+                          initialLocation: i == currentIndex,
+                        ),
                       ),
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
           ),
         ),

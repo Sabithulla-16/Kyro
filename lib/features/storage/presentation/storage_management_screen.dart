@@ -62,7 +62,7 @@ class StorageManagementScreen extends ConsumerWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'LocalMind total',
+                    'Kyro total',
                     style: Theme.of(
                       context,
                     ).textTheme.labelMedium?.copyWith(color: p.muted),

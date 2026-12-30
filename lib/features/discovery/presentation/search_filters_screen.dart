@@ -15,8 +15,8 @@ import '../../../services/discovery/hf_models.dart';
 import 'widgets/hf_model_card.dart';
 
 /// Screen 5 — Search & Filters.
-/// Shows **all** matching Hugging Face GGUF models by default, with a clear
-/// device suitability badge on every card so the user sees what fits their phone.
+/// Shows all matching Hugging Face models with unconstrained pagination (`Load more`)
+/// across text, vision, and code domains, prioritising device-fit models first.
 class SearchFiltersScreen extends ConsumerStatefulWidget {
   const SearchFiltersScreen({super.key, this.initialCategory});
   final String? initialCategory;
@@ -31,15 +31,17 @@ class _SearchFiltersScreenState extends ConsumerState<SearchFiltersScreen> {
   Timer? _debounce;
 
   ModelKind? _kind;
-  String _paramBucket =
-      'all'; // Show ALL models by default with suitability badges
+  String _paramBucket = 'all';
   String _sort = 'downloads';
   String _quantHint = 'all';
 
   List<HfModelSummary> _results = const [];
+  String? _nextUrl;
   bool _loading = false;
+  bool _loadingMore = false;
   String? _error;
   bool _searched = false;
+  int _requestSeq = 0;
 
   @override
   void initState() {
@@ -47,7 +49,7 @@ class _SearchFiltersScreenState extends ConsumerState<SearchFiltersScreen> {
     if (widget.initialCategory == 'vision') _kind = ModelKind.vision;
     if (widget.initialCategory == 'code') _kind = ModelKind.code;
     if (widget.initialCategory == 'text') _kind = ModelKind.text;
-    _runSearch();
+    _runSearch(refresh: true);
   }
 
   @override
@@ -59,7 +61,10 @@ class _SearchFiltersScreenState extends ConsumerState<SearchFiltersScreen> {
 
   void _onQueryChanged(String value) {
     _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 420), _runSearch);
+    _debounce = Timer(
+      const Duration(milliseconds: 420),
+      () => _runSearch(refresh: true),
+    );
   }
 
   double _maxMobileParams(double totalRamGb) {
@@ -87,12 +92,18 @@ class _SearchFiltersScreenState extends ConsumerState<SearchFiltersScreen> {
     return parts.join(' ').trim();
   }
 
-  Future<void> _runSearch() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-      _searched = true;
-    });
+  Future<void> _runSearch({bool refresh = true}) async {
+    final seq = ++_requestSeq;
+    if (refresh) {
+      setState(() {
+        _loading = true;
+        _error = null;
+        _searched = true;
+      });
+    } else {
+      if (_loadingMore || _nextUrl == null) return;
+      setState(() => _loadingMore = true);
+    }
 
     try {
       final device = await ref.read(deviceHardwareInfoProvider.future);
@@ -105,8 +116,11 @@ class _SearchFiltersScreenState extends ConsumerState<SearchFiltersScreen> {
             query: _buildSearchQuery(),
             kind: _kind,
             sort: _sort,
-            limit: 60,
+            limit: 30,
+            nextUrl: refresh ? null : _nextUrl,
           );
+
+      if (!mounted || seq != _requestSeq) return;
 
       final filtered = page.items
           .where((m) {
@@ -126,16 +140,31 @@ class _SearchFiltersScreenState extends ConsumerState<SearchFiltersScreen> {
           })
           .toList(growable: false);
 
-      if (!mounted) return;
+      // Rank mobile-fit models first within each loaded set without dropping others.
+      final fitted = <HfModelSummary>[];
+      final others = <HfModelSummary>[];
+      for (final m in filtered) {
+        final b = GgufParser.parseParamBillions(m.parameterCount);
+        if (b != null && b <= maxMobileB) {
+          fitted.add(m);
+        } else {
+          others.add(m);
+        }
+      }
+      final ranked = [...fitted, ...others];
+
       setState(() {
-        _results = filtered;
+        _results = refresh ? ranked : [..._results, ...ranked];
+        _nextUrl = page.nextUrl;
         _loading = false;
+        _loadingMore = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || seq != _requestSeq) return;
       setState(() {
-        _error = e.toString();
+        _error = e.toString().replaceFirst('Exception: ', '');
         _loading = false;
+        _loadingMore = false;
       });
     }
   }
@@ -144,8 +173,7 @@ class _SearchFiltersScreenState extends ConsumerState<SearchFiltersScreen> {
   Widget build(BuildContext context) {
     final p = context.palette;
     final isOffline = ref.watch(isOfflineProvider).valueOrNull ?? false;
-    final totalRamBytes =
-        ref.watch(deviceHardwareInfoProvider).valueOrNull?.totalRamBytes ?? 0;
+    final deviceInfo = ref.watch(deviceHardwareInfoProvider).valueOrNull;
 
     return Scaffold(
       appBar: AppBar(title: const Text('Search Models')),
@@ -164,7 +192,7 @@ class _SearchFiltersScreenState extends ConsumerState<SearchFiltersScreen> {
                 TextField(
                   controller: _controller,
                   onChanged: _onQueryChanged,
-                  onSubmitted: (_) => _runSearch(),
+                  onSubmitted: (_) => _runSearch(refresh: true),
                   textInputAction: TextInputAction.search,
                   decoration: InputDecoration(
                     hintText: 'Search all GGUF models on Hugging Face…',
@@ -175,7 +203,7 @@ class _SearchFiltersScreenState extends ConsumerState<SearchFiltersScreen> {
                             icon: const Icon(AppIcons.close, size: AppIcons.md),
                             onPressed: () {
                               _controller.clear();
-                              _runSearch();
+                              _runSearch(refresh: true);
                             },
                           )
                         : null,
@@ -191,7 +219,7 @@ class _SearchFiltersScreenState extends ConsumerState<SearchFiltersScreen> {
                         selected: _kind == null,
                         onTap: () {
                           setState(() => _kind = null);
-                          _runSearch();
+                          _runSearch(refresh: true);
                         },
                       ),
                       const SizedBox(width: AppSpacing.sm),
@@ -201,7 +229,7 @@ class _SearchFiltersScreenState extends ConsumerState<SearchFiltersScreen> {
                           selected: _kind == k,
                           onTap: () {
                             setState(() => _kind = k);
-                            _runSearch();
+                            _runSearch(refresh: true);
                           },
                         ),
                         const SizedBox(width: AppSpacing.sm),
@@ -228,7 +256,7 @@ class _SearchFiltersScreenState extends ConsumerState<SearchFiltersScreen> {
                           selected: _paramBucket == bucket.$1,
                           onTap: () {
                             setState(() => _paramBucket = bucket.$1);
-                            _runSearch();
+                            _runSearch(refresh: true);
                           },
                         ),
                         const SizedBox(width: AppSpacing.sm),
@@ -266,7 +294,7 @@ class _SearchFiltersScreenState extends ConsumerState<SearchFiltersScreen> {
                       onChanged: (v) {
                         if (v == null) return;
                         setState(() => _sort = v);
-                        _runSearch();
+                        _runSearch(refresh: true);
                       },
                     ),
                     const Spacer(),
@@ -295,7 +323,7 @@ class _SearchFiltersScreenState extends ConsumerState<SearchFiltersScreen> {
                       onChanged: (v) {
                         if (v == null) return;
                         setState(() => _quantHint = v);
-                        _runSearch();
+                        _runSearch(refresh: true);
                       },
                     ),
                   ],
@@ -307,12 +335,12 @@ class _SearchFiltersScreenState extends ConsumerState<SearchFiltersScreen> {
             child: _loading
                 ? const LoadingSkeletonList(itemCount: 5, itemHeight: 108)
                 : (isOffline && _results.isEmpty)
-                ? StateView.offline(onAction: _runSearch)
+                ? StateView.offline(onAction: () => _runSearch(refresh: true))
                 : _error != null
                 ? StateView.error(
                     title: 'Search failed',
                     message: _error,
-                    onAction: _runSearch,
+                    onAction: () => _runSearch(refresh: true),
                   )
                 : _results.isEmpty && _searched
                 ? StateView.empty(
@@ -326,7 +354,7 @@ class _SearchFiltersScreenState extends ConsumerState<SearchFiltersScreen> {
                         _quantHint = 'all';
                         _kind = null;
                       });
-                      _runSearch();
+                      _runSearch(refresh: true);
                     },
                   )
                 : ListView.separated(
@@ -336,14 +364,35 @@ class _SearchFiltersScreenState extends ConsumerState<SearchFiltersScreen> {
                       AppSpacing.screen,
                       AppSpacing.xl,
                     ),
-                    itemCount: _results.length,
+                    itemCount: _results.length + (_nextUrl != null ? 1 : 0),
                     separatorBuilder: (_, _) =>
                         const SizedBox(height: AppSpacing.md),
                     itemBuilder: (context, i) {
+                      if (i == _results.length) {
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(
+                            vertical: AppSpacing.sm,
+                          ),
+                          child: OutlinedButton(
+                            onPressed: _loadingMore
+                                ? null
+                                : () => _runSearch(refresh: false),
+                            child: _loadingMore
+                                ? const SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : const Text('Load more models'),
+                          ),
+                        );
+                      }
                       final m = _results[i];
                       return HfModelCard(
                         model: m,
-                        deviceTotalRamBytes: totalRamBytes,
+                        deviceInfo: deviceInfo,
                         onTap: () => context.push(
                           '/explore/model/${Uri.encodeComponent(m.owner)}/${Uri.encodeComponent(m.name)}',
                         ),

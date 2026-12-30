@@ -2,20 +2,120 @@ import 'package:drift/drift.dart' show Value;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/config/system_prompt.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/providers/app_providers.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../../core/theme/app_icons.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/app_typography.dart';
+import '../../../core/widgets/app_toast.dart';
 
-/// Screen 14 — Inference Settings (persisted in Drift `inference_settings`).
+/// Screen 14 — Inference Settings (includes editable System Prompt with reset).
 class InferenceSettingsScreen extends ConsumerWidget {
   const InferenceSettingsScreen({super.key});
+
+  Future<void> _editSystemPrompt(
+    BuildContext context,
+    WidgetRef ref,
+    String? currentCustom,
+  ) async {
+    final controller = TextEditingController(
+      text: (currentCustom != null && currentCustom.trim().isNotEmpty)
+          ? currentCustom
+          : KyroSystemPrompt.defaultBaseTemplate.trim(),
+    );
+
+    final result = await showModalBottomSheet<String?>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) {
+        final p = ctx.palette;
+        return SafeArea(
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+              AppSpacing.screen,
+              0,
+              AppSpacing.screen,
+              MediaQuery.viewInsetsOf(ctx).bottom + AppSpacing.xl,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'System prompt',
+                  style: Theme.of(ctx).textTheme.titleMedium,
+                ),
+                const SizedBox(height: AppSpacing.xs),
+                Text(
+                  'Applied from your next message. Use {date} to insert the date fetched when a model loads.',
+                  style: Theme.of(
+                    ctx,
+                  ).textTheme.bodySmall?.copyWith(color: p.muted),
+                ),
+                const SizedBox(height: AppSpacing.md),
+                TextField(
+                  controller: controller,
+                  minLines: 6,
+                  maxLines: 12,
+                  style: AppTypography.mono(ctx, fontSize: 12),
+                  decoration: const InputDecoration(
+                    hintText: 'Enter system instructions…',
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.lg),
+                Row(
+                  children: [
+                    TextButton(
+                      onPressed: () => Navigator.of(ctx).pop('__RESET__'),
+                      child: const Text('Reset default'),
+                    ),
+                    const Spacer(),
+                    OutlinedButton(
+                      onPressed: () => Navigator.of(ctx).pop(),
+                      child: const Text('Cancel'),
+                    ),
+                    const SizedBox(width: AppSpacing.sm),
+                    FilledButton(
+                      onPressed: () =>
+                          Navigator.of(ctx).pop(controller.text.trim()),
+                      child: const Text('Save'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+    controller.dispose();
+    if (result == null) return;
+
+    final db = ref.read(databaseProvider);
+    if (result == '__RESET__' || result.isEmpty) {
+      await db.setSetting(KyroSystemPrompt.settingsKey, '');
+      if (context.mounted) {
+        showAppToast(context, 'System prompt reset to default');
+      }
+    } else {
+      await db.setSetting(KyroSystemPrompt.settingsKey, result);
+      if (context.mounted) {
+        showAppToast(context, 'System prompt saved');
+      }
+    }
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final p = context.palette;
     final settingsAsync = ref.watch(globalInferenceSettingsProvider);
+    final appSettings =
+        ref.watch(appSettingsMapProvider).valueOrNull ?? const {};
+    final customPrompt = appSettings[KyroSystemPrompt.settingsKey];
+    final hasCustomPrompt =
+        customPrompt != null && customPrompt.trim().isNotEmpty;
     final db = ref.read(databaseProvider);
 
     return Scaffold(
@@ -32,9 +132,68 @@ class InferenceSettingsScreen extends ConsumerWidget {
               AppSpacing.screen,
               AppSpacing.xs,
               AppSpacing.screen,
-              AppSpacing.xl,
+              AppSpacing.xxl,
             ),
             children: [
+              // System Prompt Card
+              InkWell(
+                onTap: () => _editSystemPrompt(context, ref, customPrompt),
+                borderRadius: AppRadii.cardBorder,
+                child: Container(
+                  padding: AppSpacing.cardPadding,
+                  decoration: BoxDecoration(
+                    color: p.surface,
+                    borderRadius: AppRadii.cardBorder,
+                    border: Border.all(color: p.border),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(
+                            AppIcons.fileText,
+                            size: AppIcons.md,
+                            color: p.primary,
+                          ),
+                          const SizedBox(width: AppSpacing.sm),
+                          Text(
+                            'System prompt',
+                            style: Theme.of(context).textTheme.titleSmall,
+                          ),
+                          const Spacer(),
+                          Text(
+                            hasCustomPrompt ? 'Custom' : 'Default',
+                            style: Theme.of(context).textTheme.labelSmall
+                                ?.copyWith(
+                                  color: hasCustomPrompt ? p.primary : p.muted,
+                                ),
+                          ),
+                          const SizedBox(width: 4),
+                          Icon(
+                            AppIcons.chevronRight,
+                            size: AppIcons.md,
+                            color: p.muted,
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: AppSpacing.sm),
+                      Text(
+                        hasCustomPrompt
+                            ? customPrompt
+                            : KyroSystemPrompt.defaultBaseTemplate.trim(),
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(
+                          context,
+                        ).textTheme.bodySmall?.copyWith(color: p.secondary),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: AppSpacing.xl),
+
               Text(
                 'Performance preset',
                 style: Theme.of(context).textTheme.titleSmall,

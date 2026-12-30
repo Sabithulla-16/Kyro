@@ -5,38 +5,49 @@ import '../../../../core/theme/app_icons.dart';
 import '../../../../core/theme/app_spacing.dart';
 import '../../../../core/theme/app_typography.dart';
 import '../../../../core/widgets/status_pill.dart';
+import '../../../../services/compatibility/compatibility_service.dart';
 import '../../../../services/discovery/gguf_parser.dart';
 import '../../../../services/discovery/hf_models.dart';
+import '../../../../services/storage/device_info_service.dart';
 
-/// Shared Warm Titanium model card used on Explore & Search with a clear
-/// per-device suitability badge computed from the device's total RAM.
+/// Shared Warm Titanium model card used on Explore & Search.
+/// Hides parameter count when unknown and uses `ModelCompatibilityService`
+/// consistently with explicit `(est.)` labels.
 class HfModelCard extends StatelessWidget {
   const HfModelCard({
     super.key,
     required this.model,
     required this.onTap,
     this.featured = false,
-    this.deviceTotalRamBytes = 0,
+    this.deviceInfo,
   });
 
   final HfModelSummary model;
   final VoidCallback onTap;
   final bool featured;
-  final int deviceTotalRamBytes;
+  final DeviceHardwareInfo? deviceInfo;
 
   (String, StatusTone)? _deviceSuitability() {
     final b = GgufParser.parseParamBillions(model.parameterCount);
-    if (b == null || deviceTotalRamBytes <= 0) return null;
-    final totalGb = deviceTotalRamBytes / (1024 * 1024 * 1024);
-    // Rough Q4_K_M memory heuristic: ~0.65 GB/B + ~1.2 GB overhead
-    final estGb = (b * 0.65) + 1.2;
-    if (estGb <= totalGb * 0.55) {
-      return ('Fits device', StatusTone.success);
-    } else if (estGb <= totalGb * 0.78) {
-      return ('Tight RAM', StatusTone.warning);
-    } else {
-      return ('Too large', StatusTone.error);
-    }
+    final device = deviceInfo;
+    if (b == null || device == null || device.totalRamBytes <= 0) return null;
+
+    // Approximate Q4_K_M file size from parameter count (~0.62 GB per 1B params).
+    final approxModelBytes = (b * 0.62 * 1024 * 1024 * 1024).round();
+    const compat = ModelCompatibilityService();
+    final est = compat.evaluate(
+      device: device,
+      modelBytes: approxModelBytes,
+      isVision: model.modelType == ModelKind.vision,
+    );
+    final tone = switch (est.level) {
+      CompatibilityLevel.recommended ||
+      CompatibilityLevel.compatible => StatusTone.success,
+      CompatibilityLevel.tight => StatusTone.warning,
+      CompatibilityLevel.tooLarge ||
+      CompatibilityLevel.unsupported => StatusTone.error,
+    };
+    return (est.badgeLabel, tone);
   }
 
   @override
@@ -53,6 +64,9 @@ class HfModelCard extends StatelessWidget {
       ModelKind.code => AppIcons.code,
       ModelKind.text => AppIcons.chat,
     };
+    final hasKnownParams =
+        model.parameterCount.isNotEmpty &&
+        model.parameterCount.toLowerCase() != 'unknown';
     final suitability = _deviceSuitability();
 
     return Semantics(
@@ -135,11 +149,12 @@ class HfModelCard extends StatelessWidget {
                 runSpacing: AppSpacing.xs,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  _MetaItem(
-                    icon: typeIcon,
-                    label: model.parameterCount,
-                    mono: true,
-                  ),
+                  if (hasKnownParams)
+                    _MetaItem(
+                      icon: typeIcon,
+                      label: model.parameterCount,
+                      mono: true,
+                    ),
                   _MetaItem(
                     icon: AppIcons.downloads,
                     label: _compactCount(model.downloads),

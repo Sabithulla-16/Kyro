@@ -51,7 +51,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         builder: (context, state, navigationShell) =>
             AppShell(navigationShell: navigationShell),
         branches: [
-          // Tab 1: Explore
+          // Tab 1: Explore (+ My Models per spec)
           StatefulShellBranch(
             routes: [
               GoRoute(
@@ -75,6 +75,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
                     },
                   ),
                 ],
+              ),
+              GoRoute(
+                path: '/models',
+                builder: (context, state) => const MyModelsScreen(),
               ),
             ],
           ),
@@ -105,16 +109,12 @@ final appRouterProvider = Provider<GoRouter>((ref) {
               ),
             ],
           ),
-          // Tab 3: Downloads (+ My Models)
+          // Tab 3: Downloads
           StatefulShellBranch(
             routes: [
               GoRoute(
                 path: '/downloads',
                 builder: (context, state) => const DownloadsManagerScreen(),
-              ),
-              GoRoute(
-                path: '/models',
-                builder: (context, state) => const MyModelsScreen(),
               ),
             ],
           ),

@@ -11,6 +11,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../../core/config/system_prompt.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/providers/app_providers.dart';
 import '../../../core/theme/app_colors.dart';
@@ -20,16 +21,13 @@ import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../core/widgets/app_toast.dart';
 import '../../../core/widgets/kyro_logo.dart';
+import '../../../core/widgets/kyro_menu.dart';
 import '../../../core/widgets/model_loader_helper.dart';
 import '../../../core/widgets/permission_dialog.dart';
 import '../../../services/inference/inference_service.dart';
 import 'widgets/markdown_message.dart';
 
-/// Screen 9 — Chat Interface with:
-/// - Real image preview inside sent user message bubbles alongside the question
-/// - Inline photo attachment button shown ONLY for vision models
-/// - Smooth streaming markdown, code highlighting + copy, and LaTeX math
-/// - Merged Send/Stop button & Lucide icons with 48 dp touch targets
+/// Screen 9 — Chat Interface (Kyro).
 class ChatScreen extends ConsumerStatefulWidget {
   const ChatScreen({super.key});
 
@@ -44,8 +42,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   final _uuid = const Uuid();
 
   StreamSubscription<String>? _streamSub;
+  bool _loadingModel = false;
   bool _generating = false;
   bool _stopping = false;
+  String? _generatingConvId;
   String _streamingBuffer = '';
   String? _statusError;
 
@@ -60,7 +60,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     super.dispose();
   }
 
-  void _scrollToBottom() {
+  bool _isNearBottom() {
+    if (!_scrollController.hasClients) return true;
+    final pos = _scrollController.position;
+    return (pos.maxScrollExtent - pos.pixels) < 120;
+  }
+
+  void _scrollToBottomIfFollowing({bool force = false}) {
+    if (!force && !_isNearBottom()) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!_scrollController.hasClients) return;
       final duration = AppMotion.of(context, AppMotion.fast);
@@ -77,6 +84,20 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     });
   }
 
+  Model? _resolveActiveModel(List<Model> models, String? selectedId) {
+    if (models.isEmpty) return null;
+    // User's explicit selection always takes priority over `isLoaded`.
+    if (selectedId != null && selectedId.isNotEmpty) {
+      for (final m in models) {
+        if (m.id == selectedId) return m;
+      }
+    }
+    for (final m in models) {
+      if (m.isLoaded) return m;
+    }
+    return models.first;
+  }
+
   Future<void> _pickImage(ImageSource source) async {
     if (source == ImageSource.camera) {
       final status = await Permission.camera.status;
@@ -86,7 +107,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           context,
           title: 'Camera access',
           reason:
-              'LocalMind uses the camera for private, on-device vision analysis. Photos never leave your device.',
+              'Kyro uses the camera for private, on-device vision analysis. Photos never leave your device.',
           icon: AppIcons.camera,
         );
         if (!allow) return;
@@ -141,6 +162,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                   _pickImage(ImageSource.camera);
                 },
               ),
+              ListTile(
+                leading: const Icon(AppIcons.eye, size: AppIcons.lg),
+                title: const Text('Open Image Understanding'),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  context.push('/chat/vision');
+                },
+              ),
             ],
           ),
         ),
@@ -148,22 +177,200 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     );
   }
 
+  Future<void> _persistPartialReply({
+    required String convId,
+    required String content,
+    required String modelName,
+    required int durationMs,
+    required int tokenCount,
+  }) async {
+    final trimmed = content.trim();
+    if (trimmed.isEmpty) return;
+    final db = ref.read(databaseProvider);
+    await db
+        .into(db.messages)
+        .insert(
+          MessagesCompanion.insert(
+            id: _uuid.v4(),
+            conversationId: convId,
+            role: 'assistant',
+            content: trimmed,
+            createdAt: DateTime.now(),
+            generationDurationMs: Value(durationMs),
+            tokenCount: Value(tokenCount),
+            modelName: Value(modelName),
+          ),
+        );
+  }
+
+  Future<String?> _findLatestImageInConversation(String convId) async {
+    final db = ref.read(databaseProvider);
+    final atts = await db.getAttachmentsForConversation(convId);
+    for (var i = atts.length - 1; i >= 0; i--) {
+      if (await File(atts[i].filePath).exists()) {
+        return atts[i].filePath;
+      }
+    }
+    return null;
+  }
+
+  Future<void> _runGeneration({
+    required String convId,
+    required Model activeModel,
+    String? imagePath,
+  }) async {
+    final db = ref.read(databaseProvider);
+    final inference = ref.read(inferenceServiceProvider);
+    final historyRows =
+        await (db.select(db.messages)
+              ..where((m) => m.conversationId.equals(convId))
+              ..orderBy([(m) => OrderingTerm.asc(m.createdAt)]))
+            .get();
+
+    final settings = await db.getInferenceSettings(modelId: activeModel.id);
+    final customSys = await db.getSetting(KyroSystemPrompt.settingsKey);
+
+    // Follow-up questions about an image reuse the latest image in this conversation.
+    String? resolvedImagePath = imagePath;
+    if (resolvedImagePath == null &&
+        activeModel.modelType == 'vision' &&
+        inference.hasVision) {
+      resolvedImagePath = await _findLatestImageInConversation(convId);
+    }
+
+    final includeVision =
+        resolvedImagePath != null &&
+        resolvedImagePath.isNotEmpty &&
+        inference.hasVision;
+
+    final systemPrompt = KyroSystemPrompt.build(
+      customTemplate: customSys,
+      loadedAtDate: inference.loadedAtDate,
+      includeVision: includeVision,
+    );
+
+    final req = GenerationRequest(
+      messages: [
+        for (final r in historyRows) (role: r.role, content: r.content),
+      ],
+      systemPrompt: systemPrompt,
+      imagePath: includeVision ? resolvedImagePath : null,
+      contextLength: settings.contextLength,
+      maxTokens: settings.maxTokens,
+      temperature: settings.temperature,
+      topP: settings.topP,
+      topK: settings.topK,
+      repetitionPenalty: settings.repetitionPenalty,
+    );
+
+    final capturedBuffer = StringBuffer();
+    final start = DateTime.now();
+
+    if (!mounted) return;
+    setState(() {
+      _generating = true;
+      _stopping = false;
+      _generatingConvId = convId;
+      _streamingBuffer = '';
+      _statusError = null;
+    });
+    _scrollToBottomIfFollowing(force: true);
+
+    await _streamSub?.cancel();
+    _streamSub = inference
+        .generateStream(req)
+        .listen(
+          (chunk) {
+            capturedBuffer.write(chunk);
+            if (!mounted) return;
+            // Only display streamed tokens if still viewing the original conversation.
+            if (ref.read(activeConversationIdProvider) == convId) {
+              setState(() => _streamingBuffer = capturedBuffer.toString());
+              _scrollToBottomIfFollowing();
+            }
+          },
+          onError: (Object err) async {
+            final elapsed = DateTime.now().difference(start).inMilliseconds;
+            final metrics = inference.lastMetrics;
+            // Preserve partial reply even on errors.
+            await _persistPartialReply(
+              convId: convId,
+              content: capturedBuffer.toString(),
+              modelName: activeModel.modelName,
+              durationMs: metrics.generationDurationMs > 0
+                  ? metrics.generationDurationMs
+                  : elapsed,
+              tokenCount: metrics.generatedTokens,
+            );
+            if (!mounted) return;
+            setState(() {
+              _generating = false;
+              _stopping = false;
+              _generatingConvId = null;
+              _streamingBuffer = '';
+              _statusError = _friendlyError(err);
+            });
+          },
+          onDone: () async {
+            final elapsed = DateTime.now().difference(start).inMilliseconds;
+            final metrics = inference.lastMetrics;
+            await _persistPartialReply(
+              convId: convId,
+              content: capturedBuffer.toString(),
+              modelName: activeModel.modelName,
+              durationMs: metrics.generationDurationMs > 0
+                  ? metrics.generationDurationMs
+                  : elapsed,
+              tokenCount: metrics.generatedTokens,
+            );
+            if (!mounted) return;
+            setState(() {
+              _generating = false;
+              _stopping = false;
+              _generatingConvId = null;
+              _streamingBuffer = '';
+            });
+            _scrollToBottomIfFollowing();
+          },
+        );
+  }
+
+  String _friendlyError(Object err) {
+    final msg = err.toString().replaceFirst('Exception: ', '').trim();
+    if (msg.isEmpty) {
+      return 'Something went wrong while generating a reply. Please retry.';
+    }
+    return msg;
+  }
+
   Future<void> _sendMessage(String text, {Model? activeModel}) async {
     final trimmed = text.trim();
-    if ((trimmed.isEmpty && _attachedImage == null) || _generating) return;
+    if ((trimmed.isEmpty && _attachedImage == null) ||
+        _generating ||
+        _loadingModel) {
+      return;
+    }
 
     if (activeModel == null) {
       context.push('/chat/select-model');
       return;
     }
 
-    final ok = await loadModelWithSheet(context, ref, activeModel);
+    // Block double sends while loading the model.
+    setState(() => _loadingModel = true);
+    bool ok = false;
+    try {
+      ok = await loadModelWithSheet(context, ref, activeModel);
+    } finally {
+      if (mounted) setState(() => _loadingModel = false);
+    }
     if (!ok || !mounted) return;
 
     final db = ref.read(databaseProvider);
+    final storage = ref.read(modelStorageServiceProvider);
     var convId = ref.read(activeConversationIdProvider);
     final now = DateTime.now();
-    final imageFile = _attachedImage;
+    final rawImage = _attachedImage;
     final imageName = _attachedImageName;
     final promptText = trimmed.isEmpty ? 'Describe this image.' : trimmed;
 
@@ -186,7 +393,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       ref.read(activeConversationIdProvider.notifier).state = convId;
     }
 
-    // Store clean question text in `messages`; store real image file in `attachments`.
+    // Copy picked image into app-private attachmentsDir so it persists safely.
+    File? persistedImage;
+    if (rawImage != null) {
+      persistedImage = await storage.copyAttachmentFile(
+        rawImage,
+        preferredName: imageName,
+      );
+    }
+
     final userMsgId = _uuid.v4();
     await db
         .into(db.messages)
@@ -201,15 +416,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           ),
         );
 
-    if (imageFile != null) {
-      final size = await imageFile.length();
+    if (persistedImage != null) {
+      final size = await persistedImage.length();
       await db
           .into(db.attachments)
           .insert(
             AttachmentsCompanion.insert(
               id: _uuid.v4(),
               messageId: userMsgId,
-              filePath: imageFile.path,
+              filePath: persistedImage.path,
               filename: imageName ?? 'image.jpg',
               mimeType: 'image/jpeg',
               fileSize: Value(size),
@@ -225,86 +440,51 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       _attachedImage = null;
       _attachedImageName = null;
     });
-    _scrollToBottom();
 
-    final historyRows =
-        await (db.select(db.messages)
-              ..where((m) => m.conversationId.equals(convId!))
-              ..orderBy([(m) => OrderingTerm.asc(m.createdAt)]))
-            .get();
-
-    final settings = await db.getInferenceSettings(modelId: activeModel.id);
-    final req = GenerationRequest(
-      messages: [
-        for (final r in historyRows) (role: r.role, content: r.content),
-      ],
-      imagePath: imageFile?.path,
-      maxTokens: settings.maxTokens,
-      temperature: settings.temperature,
-      topP: settings.topP,
-      topK: settings.topK,
-      repetitionPenalty: settings.repetitionPenalty,
+    await _runGeneration(
+      convId: convId,
+      activeModel: activeModel,
+      imagePath: persistedImage?.path,
     );
+  }
 
-    setState(() {
-      _generating = true;
-      _stopping = false;
-      _streamingBuffer = '';
-      _statusError = null;
-    });
+  /// Replaces the last assistant reply WITHOUT inserting a duplicate user message,
+  /// and reuses the original image attachment if present.
+  Future<void> _regenerateReply({
+    required String convId,
+    required Message assistantMessage,
+    Message? previousUserMessage,
+    required Model? activeModel,
+  }) async {
+    if (_generating || _loadingModel || activeModel == null) return;
 
-    final start = DateTime.now();
-    final inference = ref.read(inferenceServiceProvider);
-    final savedConvId = convId;
+    setState(() => _loadingModel = true);
+    bool ok = false;
+    try {
+      ok = await loadModelWithSheet(context, ref, activeModel);
+    } finally {
+      if (mounted) setState(() => _loadingModel = false);
+    }
+    if (!ok || !mounted) return;
 
-    _streamSub = inference
-        .generateStream(req)
-        .listen(
-          (chunk) {
-            if (!mounted) return;
-            setState(() => _streamingBuffer += chunk);
-            _scrollToBottom();
-          },
-          onError: (Object err) {
-            if (!mounted) return;
-            setState(() {
-              _generating = false;
-              _stopping = false;
-              _statusError = err.toString();
-            });
-          },
-          onDone: () async {
-            final durationMs = DateTime.now().difference(start).inMilliseconds;
-            final metrics = inference.lastMetrics;
-            if (_streamingBuffer.isNotEmpty) {
-              await db
-                  .into(db.messages)
-                  .insert(
-                    MessagesCompanion.insert(
-                      id: _uuid.v4(),
-                      conversationId: savedConvId,
-                      role: 'assistant',
-                      content: _streamingBuffer,
-                      createdAt: DateTime.now(),
-                      generationDurationMs: Value(
-                        metrics.generationDurationMs > 0
-                            ? metrics.generationDurationMs
-                            : durationMs,
-                      ),
-                      tokenCount: Value(metrics.generatedTokens),
-                      modelName: Value(activeModel.modelName),
-                    ),
-                  );
-            }
-            if (!mounted) return;
-            setState(() {
-              _generating = false;
-              _stopping = false;
-              _streamingBuffer = '';
-            });
-            _scrollToBottom();
-          },
-        );
+    final db = ref.read(databaseProvider);
+    await (db.delete(
+      db.messages,
+    )..where((m) => m.id.equals(assistantMessage.id))).go();
+
+    String? originalImagePath;
+    if (previousUserMessage != null) {
+      final atts = await db.getAttachmentsForMessage(previousUserMessage.id);
+      if (atts.isNotEmpty && await File(atts.first.filePath).exists()) {
+        originalImagePath = atts.first.filePath;
+      }
+    }
+
+    await _runGeneration(
+      convId: convId,
+      activeModel: activeModel,
+      imagePath: originalImagePath,
+    );
   }
 
   void _stopGeneration() {
@@ -314,7 +494,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   }
 
   void _startNewConversation() {
-    if (_generating) _stopGeneration();
+    if (_generating) {
+      ref.read(inferenceServiceProvider).cancelGeneration();
+    }
     ref.read(activeConversationIdProvider.notifier).state = null;
     setState(() {
       _streamingBuffer = '';
@@ -332,19 +514,30 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final convId = ref.watch(activeConversationIdProvider);
     final inference = ref.watch(inferenceServiceProvider);
     final db = ref.watch(databaseProvider);
+    final conversations =
+        ref.watch(conversationsProvider).valueOrNull ?? const <Conversation>[];
 
     final models = modelsAsync.valueOrNull ?? const <Model>[];
-    final activeModel = models.isEmpty
-        ? null
-        : models.firstWhere(
-            (m) => m.id == activeId || m.isLoaded,
-            orElse: () => models.first,
-          );
+    final activeModel = _resolveActiveModel(models, activeId);
     final isLoadedNow =
         activeModel != null &&
         inference.isLoaded &&
         inference.loadedModelId == activeModel.id;
     final isVisionModel = activeModel?.modelType == 'vision';
+
+    Conversation? currentConv;
+    if (convId != null) {
+      for (final c in conversations) {
+        if (c.id == convId) {
+          currentConv = c;
+          break;
+        }
+      }
+    }
+    final appBarTitle = (currentConv != null && currentConv.title.isNotEmpty)
+        ? currentConv.title
+        : 'New chat';
+    final isStreamingCurrentConv = _generating && _generatingConvId == convId;
 
     return Scaffold(
       appBar: AppBar(
@@ -362,7 +555,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  convId == null ? 'New conversation' : 'Local chat',
+                  appBarTitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: Theme.of(context).textTheme.titleSmall,
                 ),
                 Row(
@@ -403,9 +598,33 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         ),
         actions: [
           IconButton(
-            tooltip: 'New conversation',
+            tooltip: 'New chat',
             icon: const Icon(AppIcons.newChat, size: AppIcons.lg),
             onPressed: _startNewConversation,
+          ),
+          KyroMenuButton<String>(
+            items: const [
+              KyroMenuItem(
+                value: 'vision',
+                label: 'Image Understanding',
+                icon: AppIcons.eye,
+              ),
+              KyroMenuItem(
+                value: 'model',
+                label: 'Switch model',
+                icon: AppIcons.layers,
+              ),
+              KyroMenuItem(
+                value: 'settings',
+                label: 'Inference settings',
+                icon: AppIcons.sliders,
+              ),
+            ],
+            onSelected: (v) {
+              if (v == 'vision') context.push('/chat/vision');
+              if (v == 'model') context.push('/chat/select-model');
+              if (v == 'settings') context.push('/settings/inference');
+            },
           ),
         ],
       ),
@@ -419,11 +638,26 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 horizontal: AppSpacing.screen,
                 vertical: AppSpacing.sm,
               ),
-              child: Text(
-                _statusError!,
-                style: Theme.of(
-                  context,
-                ).textTheme.bodySmall?.copyWith(color: p.error),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      _statusError!,
+                      style: Theme.of(
+                        context,
+                      ).textTheme.bodySmall?.copyWith(color: p.error),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Dismiss',
+                    icon: Icon(
+                      AppIcons.close,
+                      size: AppIcons.sm,
+                      color: p.error,
+                    ),
+                    onPressed: () => setState(() => _statusError = null),
+                  ),
+                ],
               ),
             ),
 
@@ -442,9 +676,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                       return ListView.builder(
                         controller: _scrollController,
                         padding: const EdgeInsets.all(AppSpacing.screen),
-                        itemCount: msgs.length + (_generating ? 1 : 0),
+                        itemCount:
+                            msgs.length + (isStreamingCurrentConv ? 1 : 0),
                         itemBuilder: (context, i) {
-                          if (_generating && i == msgs.length) {
+                          if (isStreamingCurrentConv && i == msgs.length) {
                             return _MessageBubble(
                               role: 'assistant',
                               content: _streamingBuffer,
@@ -454,6 +689,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                             );
                           }
                           final msg = msgs[i];
+                          final prevUser = i > 0 && msgs[i - 1].role == 'user'
+                              ? msgs[i - 1]
+                              : null;
                           return _MessageBubble(
                             messageId: msg.id,
                             db: db,
@@ -476,9 +714,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                             onShare: () => SharePlus.instance.share(
                               ShareParams(text: msg.content),
                             ),
-                            onRegenerate: msg.role == 'assistant' && i > 0
-                                ? () => _sendMessage(
-                                    msgs[i - 1].content,
+                            onRegenerate: msg.role == 'assistant'
+                                ? () => _regenerateReply(
+                                    convId: convId,
+                                    assistantMessage: msg,
+                                    previousUserMessage: prevUser,
                                     activeModel: activeModel,
                                   )
                                 : null,
@@ -567,7 +807,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                             color: p.primary,
                             size: AppIcons.lg,
                           ),
-                          onPressed: _generating ? null : _showMediaPickerSheet,
+                          onPressed: (_generating || _loadingModel)
+                              ? null
+                              : _showMediaPickerSheet,
                         ),
                       Expanded(
                         child: TextField(
@@ -576,14 +818,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                           maxLines: 4,
                           textInputAction: TextInputAction.send,
                           onSubmitted: (v) {
-                            if (!_generating) {
+                            if (!_generating && !_loadingModel) {
                               _sendMessage(v, activeModel: activeModel);
                             }
                           },
                           decoration: InputDecoration(
                             hintText: isVisionModel
                                 ? 'Ask or attach an image…'
-                                : 'Message your local model…',
+                                : 'Message Kyro…',
                             isDense: true,
                           ),
                         ),
@@ -595,6 +837,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                         child: _SendStopButton(
                           generating: _generating,
                           stopping: _stopping,
+                          loadingModel: _loadingModel,
                           onSend: () => _sendMessage(
                             _inputController.text,
                             activeModel: activeModel,
@@ -632,7 +875,7 @@ class _EmptyChatView extends StatelessWidget {
       padding: const EdgeInsets.all(AppSpacing.screen),
       children: [
         const SizedBox(height: AppSpacing.xl),
-        Center(child: const KyroLogo(size: 56)),
+        const Center(child: KyroLogo(size: 56)),
         const SizedBox(height: AppSpacing.lg),
         Text(
           'What can I help you with?',
@@ -789,7 +1032,7 @@ class _MessageBubble extends StatelessWidget {
               const KyroLogo(size: 18),
               const SizedBox(width: 6),
               Text(
-                modelName ?? 'LocalMind',
+                modelName ?? 'Kyro',
                 style: Theme.of(
                   context,
                 ).textTheme.labelMedium?.copyWith(color: p.secondary),
@@ -866,24 +1109,37 @@ class _MessageBubble extends StatelessWidget {
   }
 }
 
-/// Composer Send / Stop button with an active progress ring while generating
-/// and a dedicated spinner state while waiting for native cancellation.
 class _SendStopButton extends StatelessWidget {
   const _SendStopButton({
     required this.generating,
     required this.stopping,
+    required this.loadingModel,
     required this.onSend,
     required this.onStop,
   });
 
   final bool generating;
   final bool stopping;
+  final bool loadingModel;
   final VoidCallback onSend;
   final VoidCallback onStop;
 
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
+
+    if (loadingModel) {
+      return IconButton.filled(
+        style: IconButton.styleFrom(backgroundColor: p.elevated),
+        tooltip: 'Loading model…',
+        onPressed: null,
+        icon: SizedBox(
+          width: 18,
+          height: 18,
+          child: CircularProgressIndicator(strokeWidth: 2, color: p.primary),
+        ),
+      );
+    }
 
     if (!generating) {
       return IconButton.filled(
@@ -943,7 +1199,6 @@ class _SendStopButton extends StatelessWidget {
   }
 }
 
-/// Animated pulsing dots shown while the model is thinking or encoding an image.
 class _ThinkingIndicator extends StatefulWidget {
   const _ThinkingIndicator({this.stopping = false});
   final bool stopping;
@@ -995,7 +1250,7 @@ class _ThinkingIndicatorState extends State<_ThinkingIndicator>
             return Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                for (var i = 0; i < 3; i++) ...[
+                for (var i = 0; i < 3; i++)
                   Builder(
                     builder: (context) {
                       final phase = (_controller.value * 3 - i) % 3;
@@ -1013,7 +1268,6 @@ class _ThinkingIndicatorState extends State<_ThinkingIndicator>
                       );
                     },
                   ),
-                ],
               ],
             );
           },

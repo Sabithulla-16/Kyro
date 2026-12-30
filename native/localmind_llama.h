@@ -100,6 +100,10 @@ LM_EXPORT void lm_get_metrics(lm_metrics* out_metrics);
 /// Returns the last error string (owned by native layer; do not free).
 LM_EXPORT const char* lm_last_error(void);
 
+/// Counts tokens for `text` using the currently loaded model's tokenizer.
+/// Returns negative error code if no model is loaded.
+LM_EXPORT int32_t lm_count_tokens(const char* text, int32_t add_special);
+
 #ifdef __cplusplus
 }
 #endif

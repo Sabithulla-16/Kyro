@@ -6,11 +6,15 @@ import 'package:permission_handler/permission_handler.dart';
 import '../../../core/providers/app_providers.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_icons.dart';
+import '../../../core/theme/app_motion.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/widgets/confirm_delete_sheet.dart';
+import '../../../core/widgets/kyro_logo.dart';
 import 'hf_token_sheet.dart';
 
-/// Screen 16 — General Settings (mirrors Stitch layout & persists to Drift).
+/// Screen 16 — General Settings matching the Stitch Warm Titanium design:
+/// visual Light / Dark / System preview cards, clean grouped cards, and
+/// real attachment cleanup when clearing conversations.
 class GeneralSettingsScreen extends ConsumerWidget {
   const GeneralSettingsScreen({super.key});
 
@@ -31,7 +35,15 @@ class GeneralSettingsScreen extends ConsumerWidget {
         db.setSetting(key, v ? 'true' : 'false');
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Settings')),
+      appBar: AppBar(
+        title: const Row(
+          children: [
+            KyroLogo(size: 24),
+            SizedBox(width: AppSpacing.sm),
+            Text('Settings'),
+          ],
+        ),
+      ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(
           AppSpacing.screen,
@@ -41,62 +53,117 @@ class GeneralSettingsScreen extends ConsumerWidget {
         ),
         children: [
           Text(
-            'Make LocalMind work your way',
+            'Make Kyro work your way',
             style: Theme.of(
               context,
             ).textTheme.bodySmall?.copyWith(color: p.muted),
           ),
           const SizedBox(height: AppSpacing.lg),
 
-          _GroupLabel('APPEARANCE'),
+          // Appearance visual preview cards (matches Stitch 16-general-settings)
+          const _GroupLabel('APPEARANCE'),
           const SizedBox(height: AppSpacing.sm),
-          SegmentedButton<String>(
-            segments: const [
-              ButtonSegment(value: 'light', label: Text('Light')),
-              ButtonSegment(value: 'dark', label: Text('Dark')),
-              ButtonSegment(value: 'system', label: Text('System')),
+          Row(
+            children: [
+              Expanded(
+                child: _ThemePreviewCard(
+                  label: 'Light',
+                  selected: themeMode == 'light',
+                  mode: 'light',
+                  onTap: () => db.setSetting('theme_mode', 'light'),
+                ),
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: _ThemePreviewCard(
+                  label: 'Dark',
+                  selected: themeMode == 'dark',
+                  mode: 'dark',
+                  onTap: () => db.setSetting('theme_mode', 'dark'),
+                ),
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: _ThemePreviewCard(
+                  label: 'System',
+                  selected: themeMode == 'system',
+                  mode: 'system',
+                  onTap: () => db.setSetting('theme_mode', 'system'),
+                ),
+              ),
             ],
-            selected: {themeMode},
-            onSelectionChanged: (sel) => db.setSetting('theme_mode', sel.first),
           ),
           const SizedBox(height: AppSpacing.xl),
 
-          _GroupLabel('MODELS & RUNTIME'),
+          const _GroupLabel('MODELS & RUNTIME'),
           const SizedBox(height: AppSpacing.sm),
           _SettingsCard(
             children: [
               ListTile(
-                leading: Icon(AppIcons.layers, color: p.primary),
+                leading: Icon(
+                  AppIcons.layers,
+                  color: p.primary,
+                  size: AppIcons.md,
+                ),
                 title: const Text('My Models'),
-                trailing: const Icon(AppIcons.chevronRight),
-                onTap: () => context.go('/models'),
+                trailing: Icon(
+                  AppIcons.chevronRight,
+                  color: p.muted,
+                  size: AppIcons.md,
+                ),
+                onTap: () => context.push('/models'),
               ),
               const Divider(),
               ListTile(
-                leading: Icon(AppIcons.gauge, color: p.primary),
+                leading: Icon(
+                  AppIcons.gauge,
+                  color: p.primary,
+                  size: AppIcons.md,
+                ),
                 title: const Text('Device Performance'),
-                trailing: const Icon(AppIcons.chevronRight),
+                trailing: Icon(
+                  AppIcons.chevronRight,
+                  color: p.muted,
+                  size: AppIcons.md,
+                ),
                 onTap: () => context.push('/settings/performance'),
               ),
               const Divider(),
               ListTile(
-                leading: Icon(AppIcons.sliders, color: p.primary),
+                leading: Icon(
+                  AppIcons.sliders,
+                  color: p.primary,
+                  size: AppIcons.md,
+                ),
                 title: const Text('Inference Settings'),
-                trailing: const Icon(AppIcons.chevronRight),
+                subtitle: const Text('System prompt, context, sampling'),
+                trailing: Icon(
+                  AppIcons.chevronRight,
+                  color: p.muted,
+                  size: AppIcons.md,
+                ),
                 onTap: () => context.push('/settings/inference'),
               ),
               const Divider(),
               ListTile(
-                leading: Icon(AppIcons.hardDrive, color: p.primary),
+                leading: Icon(
+                  AppIcons.hardDrive,
+                  color: p.primary,
+                  size: AppIcons.md,
+                ),
                 title: const Text('Storage Management'),
-                trailing: const Icon(AppIcons.chevronRight),
+                trailing: Icon(
+                  AppIcons.chevronRight,
+                  color: p.muted,
+                  size: AppIcons.md,
+                ),
                 onTap: () => context.push('/settings/storage'),
               ),
             ],
           ),
           const SizedBox(height: AppSpacing.xl),
 
-          _GroupLabel('CHAT'),
+          const _GroupLabel('CHAT'),
           const SizedBox(height: AppSpacing.sm),
           _SettingsCard(
             children: [
@@ -121,15 +188,23 @@ class GeneralSettingsScreen extends ConsumerWidget {
           ),
           const SizedBox(height: AppSpacing.xl),
 
-          _GroupLabel('DOWNLOADS & ACCESS'),
+          const _GroupLabel('DOWNLOADS & ACCESS'),
           const SizedBox(height: AppSpacing.sm),
           _SettingsCard(
             children: [
               ListTile(
-                leading: Icon(AppIcons.key, color: p.primary),
+                leading: Icon(
+                  AppIcons.key,
+                  color: p.primary,
+                  size: AppIcons.md,
+                ),
                 title: const Text('Hugging Face access token'),
                 subtitle: const Text('Optional, for gated models'),
-                trailing: const Icon(AppIcons.chevronRight),
+                trailing: Icon(
+                  AppIcons.chevronRight,
+                  color: p.muted,
+                  size: AppIcons.md,
+                ),
                 onTap: () => showHfTokenSheet(context),
               ),
               const Divider(),
@@ -161,68 +236,249 @@ class GeneralSettingsScreen extends ConsumerWidget {
           ),
           const SizedBox(height: AppSpacing.xl),
 
-          _GroupLabel('PRIVACY & ADVANCED'),
+          const _GroupLabel('PRIVACY & ADVANCED'),
           const SizedBox(height: AppSpacing.sm),
           _SettingsCard(
             children: [
               ListTile(
-                leading: Icon(AppIcons.shield, color: p.primary),
+                leading: Icon(
+                  AppIcons.shield,
+                  color: p.primary,
+                  size: AppIcons.md,
+                ),
                 title: const Text('App permissions'),
-                trailing: const Icon(AppIcons.chevronRight),
+                trailing: Icon(
+                  AppIcons.chevronRight,
+                  color: p.muted,
+                  size: AppIcons.md,
+                ),
                 onTap: () => openAppSettings(),
               ),
               const Divider(),
               ListTile(
-                leading: Icon(AppIcons.bug, color: p.primary),
+                leading: Icon(
+                  AppIcons.bug,
+                  color: p.primary,
+                  size: AppIcons.md,
+                ),
                 title: const Text('Runtime diagnostics'),
-                trailing: const Icon(AppIcons.chevronRight),
+                trailing: Icon(
+                  AppIcons.chevronRight,
+                  color: p.muted,
+                  size: AppIcons.md,
+                ),
                 onTap: () => context.push('/settings/diagnostics'),
               ),
               const Divider(),
               ListTile(
-                leading: Icon(AppIcons.trash, color: p.error),
+                leading: Icon(
+                  AppIcons.trash,
+                  color: p.error,
+                  size: AppIcons.md,
+                ),
                 title: Text(
                   'Clear conversation history',
                   style: TextStyle(color: p.error),
                 ),
                 onTap: () async {
+                  final allAttachments = await db.select(db.attachments).get();
+                  if (!context.mounted) return;
                   final ok = await showConfirmDeleteSheet(
                     context,
                     title: 'Clear all conversations?',
                     message:
-                        'All saved chats and message metadata will be removed. Installed models remain intact.',
-                    files: const [],
+                        'All saved chats, messages, and attached images will be removed. Installed models remain intact.',
+                    files: [
+                      for (final a in allAttachments)
+                        DeleteFileEntry(label: a.filename, bytes: a.fileSize),
+                    ],
                     confirmLabel: 'Clear all',
                   );
                   if (!ok) return;
+                  await ref
+                      .read(modelStorageServiceProvider)
+                      .deleteFiles(allAttachments.map((a) => a.filePath));
                   await db.delete(db.conversations).go();
                   ref.read(activeConversationIdProvider.notifier).state = null;
+                  ref.invalidate(storageBreakdownProvider);
                 },
               ),
             ],
           ),
           const SizedBox(height: AppSpacing.xl),
 
-          _GroupLabel('ABOUT'),
+          const _GroupLabel('ABOUT'),
           const SizedBox(height: AppSpacing.sm),
           _SettingsCard(
             children: [
               ListTile(
-                leading: Icon(AppIcons.info, color: p.primary),
+                leading: Icon(
+                  AppIcons.info,
+                  color: p.primary,
+                  size: AppIcons.md,
+                ),
                 title: const Text('About & Privacy'),
-                trailing: const Icon(AppIcons.chevronRight),
+                trailing: Icon(
+                  AppIcons.chevronRight,
+                  color: p.muted,
+                  size: AppIcons.md,
+                ),
                 onTap: () => context.push('/settings/about'),
               ),
               const Divider(),
               ListTile(
-                leading: Icon(AppIcons.fileText, color: p.primary),
+                leading: Icon(
+                  AppIcons.fileText,
+                  color: p.primary,
+                  size: AppIcons.md,
+                ),
                 title: const Text('Open-source licences'),
-                trailing: const Icon(AppIcons.chevronRight),
+                trailing: Icon(
+                  AppIcons.chevronRight,
+                  color: p.muted,
+                  size: AppIcons.md,
+                ),
                 onTap: () => context.push('/settings/licences'),
               ),
             ],
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _ThemePreviewCard extends StatelessWidget {
+  const _ThemePreviewCard({
+    required this.label,
+    required this.selected,
+    required this.mode,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final String mode;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final bg = mode == 'light'
+        ? AppPalette.light.background
+        : AppPalette.dark.background;
+    final card = mode == 'light'
+        ? AppPalette.light.surface
+        : AppPalette.dark.surface;
+    final accent = mode == 'light'
+        ? AppPalette.light.primary
+        : AppPalette.dark.primary;
+
+    return InkWell(
+      onTap: onTap,
+      borderRadius: AppRadii.cardBorder,
+      child: AnimatedContainer(
+        duration: AppMotion.of(context, AppMotion.fast),
+        padding: const EdgeInsets.all(AppSpacing.sm),
+        decoration: BoxDecoration(
+          color: selected ? p.primarySoft.withValues(alpha: 0.45) : p.surface,
+          borderRadius: AppRadii.cardBorder,
+          border: Border.all(
+            color: selected ? p.primary : p.border,
+            width: selected ? 1.5 : 1,
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(AppRadii.sm),
+              child: SizedBox(
+                height: 44,
+                width: double.infinity,
+                child: mode == 'system'
+                    ? Row(
+                        children: [
+                          Expanded(
+                            child: Container(
+                              color: AppPalette.light.background,
+                              padding: const EdgeInsets.all(6),
+                              child: Container(
+                                decoration: BoxDecoration(
+                                  color: AppPalette.light.surface,
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                              ),
+                            ),
+                          ),
+                          Expanded(
+                            child: Container(
+                              color: AppPalette.dark.background,
+                              padding: const EdgeInsets.all(6),
+                              child: Container(
+                                decoration: BoxDecoration(
+                                  color: AppPalette.dark.primary,
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      )
+                    : Container(
+                        color: bg,
+                        padding: const EdgeInsets.all(6),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Container(
+                              width: 32,
+                              height: 6,
+                              decoration: BoxDecoration(
+                                color: card,
+                                borderRadius: BorderRadius.circular(3),
+                              ),
+                            ),
+                            Align(
+                              alignment: Alignment.bottomRight,
+                              child: Container(
+                                width: 18,
+                                height: 8,
+                                decoration: BoxDecoration(
+                                  color: accent,
+                                  borderRadius: BorderRadius.circular(3),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+              ),
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            Row(
+              children: [
+                Text(
+                  label,
+                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                    color: selected ? p.primary : p.text,
+                  ),
+                ),
+                const Spacer(),
+                if (selected)
+                  Container(
+                    width: 7,
+                    height: 7,
+                    decoration: BoxDecoration(
+                      color: p.primary,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }

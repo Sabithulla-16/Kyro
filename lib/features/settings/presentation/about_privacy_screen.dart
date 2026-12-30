@@ -34,10 +34,7 @@ class AboutPrivacyScreen extends ConsumerWidget {
               children: [
                 const KyroLogo(size: 64),
                 const SizedBox(height: AppSpacing.md),
-                Text(
-                  'LocalMind',
-                  style: Theme.of(context).textTheme.headlineSmall,
-                ),
+                Text('Kyro', style: Theme.of(context).textTheme.headlineSmall),
                 const SizedBox(height: 4),
                 FutureBuilder<PackageInfo>(
                   future: PackageInfo.fromPlatform(),

@@ -36,7 +36,9 @@ class InferenceMetrics {
 class GenerationRequest {
   const GenerationRequest({
     required this.messages,
+    this.systemPrompt,
     this.imagePath,
+    this.contextLength = 4096,
     this.maxTokens = 512,
     this.temperature = 0.7,
     this.topP = 0.9,
@@ -45,7 +47,9 @@ class GenerationRequest {
   });
 
   final List<({String role, String content})> messages;
+  final String? systemPrompt;
   final String? imagePath;
+  final int contextLength;
   final int maxTokens;
   final double temperature;
   final double topP;
@@ -61,8 +65,10 @@ class InferenceException implements Exception {
   String toString() => message;
 }
 
-/// Manages local llama.cpp model lifecycle, chat template formatting,
-/// background-thread streaming via `NativeCallable.listener`, and UTF-8 buffering.
+/// Manages local llama.cpp model lifecycle, chat template formatting (with
+/// automatic system-role fallback for Gemma-like templates), real tokenizer
+/// context budgeting, background-thread streaming via `NativeCallable.listener`,
+/// and UTF-8 buffering.
 class InferenceService {
   InferenceService() : _bindings = LocalMindLlamaBindings.tryOpen() {
     if (_bindings != null) {
@@ -78,6 +84,8 @@ class InferenceService {
 
   final LocalMindLlamaBindings? _bindings;
   String? _loadedModelId;
+  int _loadedContextLength = 4096;
+  DateTime _loadedAtDate = DateTime.now();
   bool _isGenerating = false;
   InferenceMetrics _lastMetrics = const InferenceMetrics();
 
@@ -90,6 +98,8 @@ class InferenceService {
   bool get isGenerating => _isGenerating;
   bool get hasVision => _bindings != null && _bindings.hasVision() == 1;
   String? get loadedModelId => _loadedModelId;
+  int get loadedContextLength => _loadedContextLength;
+  DateTime get loadedAtDate => _loadedAtDate;
   InferenceMetrics get lastMetrics => _lastMetrics;
 
   String get runtimeInfoLabel => _bindings != null
@@ -107,15 +117,18 @@ class InferenceService {
     final b = _bindings;
     if (b == null) {
       throw InferenceException(
-        'The native llama.cpp library is not built for this platform. Run on Android arm64-v8a.',
+        'The native runtime is not available on this platform.',
       );
     }
     if (!await File(modelPath).exists()) {
-      throw InferenceException('Model file not found on disk: $modelPath');
+      throw InferenceException(
+        'The model file could not be found on your device. Please re-download it.',
+      );
     }
 
-    // Run the blocking llama_model_load_from_file + llama_init_from_model call
-    // on a background isolate so the Flutter UI thread never freezes.
+    // Fetch current date/time when loading a model (used in Kyro's system prompt).
+    final loadTimestamp = DateTime.now();
+
     final result = await Isolate.run(() {
       final workerBindings = LocalMindLlamaBindings.tryOpen();
       if (workerBindings == null) {
@@ -149,14 +162,16 @@ class InferenceService {
       throw InferenceException(
         result.error.isNotEmpty
             ? result.error
-            : 'Failed to load model (error ${result.code}).',
+            : 'Could not load this model. Try closing background apps or choosing a smaller quantization.',
       );
     }
 
     _loadedModelId = modelId;
+    _loadedContextLength = contextLength;
+    _loadedAtDate = loadTimestamp;
     AppLogger.instance.info(
       'Inference',
-      'Loaded model $modelId (ctx=$contextLength, threads=$threads)',
+      'Loaded model $modelId (ctx=$contextLength, threads=$threads, date=${loadTimestamp.toIso8601String()})',
     );
   }
 
@@ -170,13 +185,69 @@ class InferenceService {
     _bindings?.cancel();
   }
 
+  /// Counts tokens using the real loaded model tokenizer.
+  /// Returns an approximate fallback only if no native library is loaded (tests/host).
+  int countTokens(String text, {bool addSpecial = false}) {
+    final b = _bindings;
+    if (b == null || b.isLoaded() != 1) {
+      return (text.length / 4).ceil();
+    }
+    final ptr = text.toNativeUtf8();
+    try {
+      final n = b.countTokens(ptr, addSpecial ? 1 : 0);
+      return n >= 0 ? n : (text.length / 4).ceil();
+    } finally {
+      calloc.free(ptr);
+    }
+  }
+
+  /// Trims oldest conversation turns so `systemPrompt + keptTurns + reservedReply`
+  /// fits inside [contextLength]. Always preserves the system prompt and the
+  /// latest user message; throws a clear message if the latest message alone
+  /// exceeds the available context budget.
+  List<({String role, String content})> trimMessagesToBudget({
+    required List<({String role, String content})> turns,
+    String? systemPrompt,
+    required int contextLength,
+    required int reserveForReply,
+    required bool hasImage,
+  }) {
+    if (turns.isEmpty) return turns;
+    final imageReserve = hasImage ? 280 : 0;
+    final replyReserve = reserveForReply.clamp(128, contextLength ~/ 2);
+    final sysTokens = (systemPrompt != null && systemPrompt.isNotEmpty)
+        ? countTokens(systemPrompt) + 12
+        : 0;
+    final budget = contextLength - replyReserve - imageReserve - sysTokens - 24;
+
+    final latest = turns.last;
+    final latestTokens = countTokens(latest.content) + 8;
+    if (budget <= 0 || latestTokens > budget) {
+      throw InferenceException(
+        'Your latest message is too long for this model\'s context window (${contextLength ~/ 1024}K tokens). '
+        'Shorten your message or increase context length in Inference Settings.',
+      );
+    }
+
+    var used = latestTokens;
+    final kept = <({String role, String content})>[latest];
+    for (var i = turns.length - 2; i >= 0; i--) {
+      final turn = turns[i];
+      final t = countTokens(turn.content) + 8;
+      if (used + t > budget) break;
+      kept.insert(0, turn);
+      used += t;
+    }
+    return kept;
+  }
+
   /// Streams generated UTF-8 text chunks safely from the native worker thread.
   Stream<String> generateStream(GenerationRequest request) {
     final controller = StreamController<String>();
     final b = _bindings;
     if (b == null || b.isLoaded() != 1) {
       controller.addError(
-        InferenceException('No model is loaded in the local runtime.'),
+        InferenceException('No model is loaded yet. Please select a model.'),
       );
       controller.close();
       return controller.stream;
@@ -184,19 +255,45 @@ class InferenceService {
 
     final hasImage =
         request.imagePath != null && request.imagePath!.isNotEmpty && hasVision;
-    final rawMessages = hasImage
-        ? [
-            for (var i = 0; i < request.messages.length; i++)
-              i == request.messages.length - 1
-                  ? (
-                      role: request.messages[i].role,
-                      content: '<__media__>\n${request.messages[i].content}',
-                    )
-                  : request.messages[i],
-          ]
-        : request.messages;
 
-    final prompt = _formatPromptWithModelTemplate(b, rawMessages);
+    // 1. Trim oldest turns using the REAL tokenizer to fit context window.
+    final List<({String role, String content})> trimmedTurns;
+    try {
+      trimmedTurns = trimMessagesToBudget(
+        turns: request.messages,
+        systemPrompt: request.systemPrompt,
+        contextLength: request.contextLength > 0
+            ? request.contextLength
+            : _loadedContextLength,
+        reserveForReply: request.maxTokens,
+        hasImage: hasImage,
+      );
+    } catch (e) {
+      controller.addError(e);
+      controller.close();
+      return controller.stream;
+    }
+
+    // 2. Attach media marker ONLY to the latest user turn when sending an image.
+    final withMedia = hasImage
+        ? [
+            for (var i = 0; i < trimmedTurns.length; i++)
+              i == trimmedTurns.length - 1
+                  ? (
+                      role: trimmedTurns[i].role,
+                      content: '<__media__>\n${trimmedTurns[i].content}',
+                    )
+                  : trimmedTurns[i],
+          ]
+        : trimmedTurns;
+
+    // 3. Apply model's own chat template, merging system prompt into the first
+    //    user turn if the template rejects or drops the `system` role (e.g. Gemma).
+    final prompt = _formatPromptWithSystemFallback(
+      b,
+      withMedia,
+      systemPrompt: request.systemPrompt,
+    );
     final promptPtr = prompt.toNativeUtf8();
     final imagePtr = hasImage ? request.imagePath!.toNativeUtf8() : ffi.nullptr;
     final utf8Buffer = Utf8StreamBuffer();
@@ -209,8 +306,6 @@ class InferenceService {
       int done,
     ) {
       if (len > 0 && data != ffi.nullptr) {
-        // Copy bytes out of the native heap buffer, then immediately free it
-        // (allocated via std::malloc in native/localmind_llama.cpp).
         final bytes = data.asTypedList(len).toList(growable: false);
         malloc.free(data);
         final text = utf8Buffer.add(bytes);
@@ -268,7 +363,9 @@ class InferenceService {
       callable.close();
       controller.addError(
         InferenceException(
-          err.isNotEmpty ? err : 'Failed to start generation ($startCode).',
+          err.isNotEmpty
+              ? err
+              : 'Could not start generation. Please try again.',
         ),
       );
       controller.close();
@@ -277,7 +374,42 @@ class InferenceService {
     return controller.stream;
   }
 
-  String _formatPromptWithModelTemplate(
+  /// Formats messages using the model's GGUF chat template. If a template
+  /// rejects or silently drops the `system` role (common on Gemma models),
+  /// merges the system prompt into the first user message instead.
+  String _formatPromptWithSystemFallback(
+    LocalMindLlamaBindings b,
+    List<({String role, String content})> messages, {
+    String? systemPrompt,
+  }) {
+    final sys = systemPrompt?.trim();
+    if (sys != null && sys.isNotEmpty) {
+      final withSystem = [(role: 'system', content: sys), ...messages];
+      final rendered = _tryApplyTemplate(b, withSystem);
+      // Verify the template accepted AND preserved a recognizable slice of the system prompt.
+      final probe = sys.length > 24 ? sys.substring(0, 24) : sys;
+      if (rendered != null && rendered.contains(probe)) {
+        return rendered;
+      }
+
+      // Fallback for templates without a system role (e.g. Gemma): merge into first user turn.
+      final merged = List<({String role, String content})>.from(messages);
+      final firstUserIdx = merged.indexWhere((m) => m.role == 'user');
+      if (firstUserIdx >= 0) {
+        merged[firstUserIdx] = (
+          role: 'user',
+          content: '$sys\n\n${merged[firstUserIdx].content}',
+        );
+      }
+      final mergedRendered = _tryApplyTemplate(b, merged);
+      if (mergedRendered != null) return mergedRendered;
+      return _fallbackChatMl(withSystem);
+    }
+
+    return _tryApplyTemplate(b, messages) ?? _fallbackChatMl(messages);
+  }
+
+  String? _tryApplyTemplate(
     LocalMindLlamaBindings b,
     List<({String role, String content})> messages,
   ) {
@@ -304,9 +436,10 @@ class InferenceService {
         outBuf.cast<Utf8>(),
         bufCapacity,
       );
-      if (written > 0) {
+      if (written > 0 && written < bufCapacity) {
         return outBuf.cast<Utf8>().toDartString(length: written);
       }
+      return null;
     } finally {
       for (final ptr in allocatedPtrs) {
         calloc.free(ptr);
@@ -314,8 +447,9 @@ class InferenceService {
       calloc.free(msgArray);
       calloc.free(outBuf);
     }
+  }
 
-    // Fallback ChatML formatting if model lacks embedded GGUF template metadata.
+  String _fallbackChatMl(List<({String role, String content})> messages) {
     final sb = StringBuffer();
     for (final m in messages) {
       sb.writeln('<|im_start|>${m.role}\n${m.content}<|im_end|>');

@@ -10,9 +10,10 @@ import '../../../core/theme/app_icons.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/confirm_delete_sheet.dart';
+import '../../../core/widgets/kyro_menu.dart';
 import '../../../core/widgets/state_view.dart';
 
-/// Screen 10 — Chat History (search, pin, rename, delete conversations).
+/// Screen 10 — Chat History (search, pin, rename, delete + attachment file cleanup, New chat button).
 class ChatHistoryScreen extends ConsumerStatefulWidget {
   const ChatHistoryScreen({super.key});
 
@@ -57,16 +58,30 @@ class _ChatHistoryScreenState extends ConsumerState<ChatHistoryScreen> {
     final ok = await showConfirmDeleteSheet(
       context,
       title: 'Delete conversation?',
-      message: 'This permanently removes "${c.title}" and its saved messages.',
+      message:
+          'This permanently removes "${c.title}", its messages, and attached images.',
       files: [
         for (final a in attachments)
           DeleteFileEntry(label: a.filename, bytes: a.fileSize),
       ],
     );
     if (!ok) return;
+    await ref
+        .read(modelStorageServiceProvider)
+        .deleteFiles(attachments.map((a) => a.filePath));
     await (db.delete(db.conversations)..where((t) => t.id.equals(c.id))).go();
     if (ref.read(activeConversationIdProvider) == c.id) {
       ref.read(activeConversationIdProvider.notifier).state = null;
+    }
+    ref.invalidate(storageBreakdownProvider);
+  }
+
+  void _startNewChat() {
+    ref.read(activeConversationIdProvider.notifier).state = null;
+    if (context.canPop()) {
+      context.pop();
+    } else {
+      context.go('/chat');
     }
   }
 
@@ -76,7 +91,16 @@ class _ChatHistoryScreenState extends ConsumerState<ChatHistoryScreen> {
     final db = ref.watch(databaseProvider);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Chat History')),
+      appBar: AppBar(
+        title: const Text('Chat History'),
+        actions: [
+          IconButton(
+            tooltip: 'New chat',
+            icon: const Icon(AppIcons.newChat, size: AppIcons.lg),
+            onPressed: _startNewChat,
+          ),
+        ],
+      ),
       body: Column(
         children: [
           Padding(
@@ -90,7 +114,7 @@ class _ChatHistoryScreenState extends ConsumerState<ChatHistoryScreen> {
               onChanged: (v) => setState(() => _query = v),
               decoration: const InputDecoration(
                 hintText: 'Search conversations…',
-                prefixIcon: Icon(AppIcons.search),
+                prefixIcon: Icon(AppIcons.search, size: AppIcons.md),
               ),
             ),
           ),
@@ -103,11 +127,13 @@ class _ChatHistoryScreenState extends ConsumerState<ChatHistoryScreen> {
                 }
                 final items = snapshot.data ?? const <Conversation>[];
                 if (items.isEmpty) {
-                  return const StateView.empty(
+                  return StateView.empty(
                     icon: AppIcons.chat,
                     title: 'No saved conversations',
                     message:
                         'Start a local chat and your conversation history will appear here.',
+                    actionLabel: 'New chat',
+                    onAction: _startNewChat,
                   );
                 }
 
@@ -131,7 +157,12 @@ class _ChatHistoryScreenState extends ConsumerState<ChatHistoryScreen> {
                       },
                       borderRadius: AppRadii.cardBorder,
                       child: Container(
-                        padding: AppSpacing.cardPadding,
+                        padding: const EdgeInsets.fromLTRB(
+                          AppSpacing.lg,
+                          AppSpacing.md,
+                          AppSpacing.xs,
+                          AppSpacing.md,
+                        ),
                         decoration: BoxDecoration(
                           color: p.surface,
                           borderRadius: AppRadii.cardBorder,
@@ -145,7 +176,7 @@ class _ChatHistoryScreenState extends ConsumerState<ChatHistoryScreen> {
                           children: [
                             Icon(
                               c.isPinned ? AppIcons.pin : AppIcons.chat,
-                              size: 18,
+                              size: AppIcons.md,
                               color: c.isPinned ? p.primary : p.muted,
                             ),
                             const SizedBox(width: AppSpacing.md),
@@ -170,7 +201,25 @@ class _ChatHistoryScreenState extends ConsumerState<ChatHistoryScreen> {
                                 ],
                               ),
                             ),
-                            PopupMenuButton<String>(
+                            KyroMenuButton<String>(
+                              items: [
+                                KyroMenuItem(
+                                  value: 'pin',
+                                  label: c.isPinned ? 'Unpin' : 'Pin',
+                                  icon: AppIcons.pin,
+                                ),
+                                const KyroMenuItem(
+                                  value: 'rename',
+                                  label: 'Rename',
+                                  icon: AppIcons.newChat,
+                                ),
+                                const KyroMenuItem(
+                                  value: 'delete',
+                                  label: 'Delete',
+                                  icon: AppIcons.trash,
+                                  isDestructive: true,
+                                ),
+                              ],
                               onSelected: (v) async {
                                 if (v == 'pin') {
                                   await (db.update(
@@ -186,20 +235,6 @@ class _ChatHistoryScreenState extends ConsumerState<ChatHistoryScreen> {
                                   await _delete(c);
                                 }
                               },
-                              itemBuilder: (_) => [
-                                PopupMenuItem(
-                                  value: 'pin',
-                                  child: Text(c.isPinned ? 'Unpin' : 'Pin'),
-                                ),
-                                const PopupMenuItem(
-                                  value: 'rename',
-                                  child: Text('Rename'),
-                                ),
-                                const PopupMenuItem(
-                                  value: 'delete',
-                                  child: Text('Delete'),
-                                ),
-                              ],
                             ),
                           ],
                         ),

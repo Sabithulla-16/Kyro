@@ -29,7 +29,7 @@ class DownloadsManagerScreen extends ConsumerWidget {
         title: const Text('Downloads'),
         actions: [
           TextButton.icon(
-            onPressed: () => context.go('/models'),
+            onPressed: () => context.push('/models'),
             icon: const Icon(AppIcons.layers, size: 18),
             label: const Text('My Models'),
           ),

@@ -10,7 +10,7 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(theme: theme, home: const WelcomeScreen()),
       );
-      expect(find.text('LocalMind'), findsOneWidget);
+      expect(find.text('Kyro'), findsOneWidget);
       expect(find.text('Intelligence. Without limits.'), findsOneWidget);
       expect(find.text('Get Started'), findsOneWidget);
     }
