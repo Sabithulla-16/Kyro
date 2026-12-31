@@ -268,6 +268,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       includeVision: includeVision,
     );
 
+    final effectiveContextLength = inference.loadedContextLength > 0
+        ? settings.contextLength.clamp(256, inference.loadedContextLength)
+        : settings.contextLength;
+
     final req = GenerationRequest(
       messages: [
         for (final r in historyRows) (role: r.role, content: r.content),
@@ -275,7 +279,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       conversationId: convId,
       systemPrompt: systemPrompt,
       imagePath: includeVision ? resolvedImagePath : null,
-      contextLength: settings.contextLength,
+      contextLength: effectiveContextLength,
       maxTokens: settings.maxTokens,
       temperature: settings.temperature,
       topP: settings.topP,

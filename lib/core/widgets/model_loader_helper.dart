@@ -57,6 +57,7 @@ Future<bool> loadModelWithSheet(
   // Unload the previous model BEFORE measuring available RAM when switching.
   if (inference.isLoaded && inference.loadedModelId != model.id) {
     inference.unloadModel();
+    await db.markModelLoaded(null);
     await Future<void>.delayed(const Duration(milliseconds: 80));
   }
 
@@ -64,7 +65,23 @@ Future<bool> loadModelWithSheet(
   ref.invalidate(deviceHardwareInfoProvider);
   final device = await ref.read(deviceHardwareInfoProvider.future);
   final settings = await db.getInferenceSettings(modelId: model.id);
-  final modelBytes = await file.length();
+
+  // Sum main model shards (keep projector separate).
+  var modelBytes = 0;
+  for (final f in modelFiles) {
+    final isProjector =
+        f.fileType == 'mmproj' || f.filename.toLowerCase().contains('mmproj');
+    if (isProjector) continue;
+    final shardFile = File(f.filePath);
+    if (await shardFile.exists()) {
+      modelBytes += await shardFile.length();
+    } else if (f.fileSize > 0) {
+      modelBytes += f.fileSize;
+    }
+  }
+  if (modelBytes <= 0) {
+    modelBytes = await file.length();
+  }
   final compat = ref.read(compatibilityServiceProvider);
 
   var effectiveContextLength = settings.contextLength;

@@ -26,8 +26,8 @@ void main() {
       expect(kept.last.content, turns.last.content);
       // Trimmed history never starts with an orphaned assistant turn.
       expect(kept.first.role, 'user');
-      // Batch eviction leaves headroom so several turns are dropped at once.
-      expect(kept.length, lessThan(turns.length - 4));
+      // Batch eviction drops multiple old turns at once and retains exact suffix.
+      expect(kept, equals(turns.sublist(12)));
     },
   );
 

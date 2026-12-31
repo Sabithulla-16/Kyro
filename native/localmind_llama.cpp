@@ -516,6 +516,20 @@ LM_EXPORT int32_t lm_generate(
             g_state.cached_tokens.assign(prompt_tokens.begin(), prompt_tokens.begin() + pos);
             g_state.cached_n_ctx = n_ctx;
             g_state.cache_valid = (pos > 0);
+            const auto end = std::chrono::steady_clock::now();
+            const int64_t elapsed_ms =
+                std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count();
+            {
+                std::lock_guard<std::mutex> mlock(g_state.metrics_mutex);
+                g_state.last_metrics.generated_tokens = 0;
+                g_state.last_metrics.prompt_tokens = pos;
+                g_state.last_metrics.reused_tokens = prefix_len;
+                g_state.last_metrics.ttft_ms = 0;
+                g_state.last_metrics.context_used = pos;
+                g_state.last_metrics.context_total = g_state.n_ctx;
+                g_state.last_metrics.generation_duration_ms = elapsed_ms;
+                g_state.last_metrics.tokens_per_second = 0.0;
+            }
             g_state.generating.store(false);
             callback(nullptr, 0, 1);
             return;

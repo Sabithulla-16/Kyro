@@ -156,12 +156,27 @@ class _ModelDetailsScreenState extends ConsumerState<ModelDetailsScreen> {
   Model? _findInstalled(List<Model> installedModels, ModelVariant variant) {
     final repoLower = widget.repoId.toLowerCase();
     final quantLower = variant.quantization.toLowerCase();
+    final primaryBasename = variant.files.isNotEmpty
+        ? variant.files.first.filename.split('/').last.toLowerCase()
+        : '';
     for (final m in installedModels) {
-      if (m.repositoryId.toLowerCase() == repoLower &&
-          m.quantization.toLowerCase() == quantLower &&
-          m.isInstalled) {
-        return m;
+      if (!m.isInstalled) continue;
+      if (m.repositoryId.toLowerCase() != repoLower ||
+          m.quantization.toLowerCase() != quantLower) {
+        continue;
       }
+      // Disambiguate variants sharing repositoryId + quantization by file identity.
+      if (primaryBasename.isNotEmpty) {
+        final localBase = m.localModelPath
+            .replaceAll('\\', '/')
+            .split('/')
+            .last
+            .toLowerCase();
+        if (localBase.isNotEmpty && localBase != primaryBasename) {
+          continue;
+        }
+      }
+      return m;
     }
     return null;
   }
@@ -169,98 +184,103 @@ class _ModelDetailsScreenState extends ConsumerState<ModelDetailsScreen> {
   Future<void> _startDownload() async {
     final details = _details;
     final variant = _selectedVariant;
-    if (details == null || variant == null) return;
-
-    if (details.summary.isGated) {
-      final hasToken = await ref.read(secureTokenServiceProvider).hasHfToken();
-      if (!hasToken && mounted) {
-        final addToken = await showGatedModelNotice(
-          context,
-          repoId: details.summary.id,
-          licence: details.licence,
-        );
-        if (addToken && mounted) {
-          await showHfTokenSheet(context);
-        }
-        return;
-      }
-    }
-
-    // Refresh device storage & RAM before enqueueing download.
-    ref.invalidate(deviceHardwareInfoProvider);
-    final device = await ref.read(deviceHardwareInfoProvider.future);
-    final settings = await ref.read(databaseProvider).getInferenceSettings();
-    final compat = ref.read(compatibilityServiceProvider);
-
-    final neededBytes = ModelCompatibilityService.requiredDownloadStorageBytes(
-      variant.combinedBytes,
-    );
-    if (device.availableStorageBytes > 0 &&
-        device.availableStorageBytes < neededBytes) {
-      if (!mounted) return;
-      await showDialog<void>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('Not enough storage'),
-          content: Text(
-            'This download needs ${AppFormatters.bytes(neededBytes)} free '
-            '(including 128 MB safety margin), but only '
-            '${AppFormatters.bytes(device.availableStorageBytes)} is available.',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('Close'),
-            ),
-            FilledButton(
-              onPressed: () {
-                Navigator.of(ctx).pop();
-                context.push('/settings/storage');
-              },
-              child: const Text('Storage Management'),
-            ),
-          ],
-        ),
-      );
-      return;
-    }
-
-    final est = compat.evaluate(
-      device: device,
-      modelBytes: variant.totalBytes,
-      mmprojBytes: variant.projectorFile?.sizeBytes ?? 0,
-      contextLength: settings.contextLength,
-      isVision: details.hasVisionCapability,
-      mode: CompatibilityMode.deviceFit,
-    );
-    if (est.level == CompatibilityLevel.tooLarge) {
-      if (!mounted) return;
-      final proceed = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('Too large for this device'),
-          content: Text(
-            '${details.summary.displayName} (${variant.quantization}) needs roughly '
-            '${AppFormatters.bytes(est.estimatedRamBytes)} (${est.qualifierLabel}), '
-            'which exceeds your device\'s safe memory budget. Download anyway?',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(ctx).pop(true),
-              child: const Text('Download anyway'),
-            ),
-          ],
-        ),
-      );
-      if (proceed != true || !mounted) return;
-    }
+    if (details == null || variant == null || _enqueueing) return;
 
     setState(() => _enqueueing = true);
     try {
+      if (details.summary.isGated) {
+        final hasToken = await ref
+            .read(secureTokenServiceProvider)
+            .hasHfToken();
+        if (!mounted) return;
+        if (!hasToken) {
+          final addToken = await showGatedModelNotice(
+            context,
+            repoId: details.summary.id,
+            licence: details.licence,
+          );
+          if (!mounted) return;
+          if (addToken) {
+            await showHfTokenSheet(context);
+          }
+          return;
+        }
+      }
+
+      // Refresh device storage & RAM before enqueueing download.
+      ref.invalidate(deviceHardwareInfoProvider);
+      final device = await ref.read(deviceHardwareInfoProvider.future);
+      if (!mounted) return;
+      final settings = await ref.read(databaseProvider).getInferenceSettings();
+      if (!mounted) return;
+      final compat = ref.read(compatibilityServiceProvider);
+
+      final neededBytes =
+          ModelCompatibilityService.requiredDownloadStorageBytes(
+            variant.combinedBytes,
+          );
+      if (device.totalStorageBytes > 0 &&
+          device.availableStorageBytes < neededBytes) {
+        await showDialog<void>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Not enough storage'),
+            content: Text(
+              'This download needs ${AppFormatters.bytes(neededBytes)} free '
+              '(including 128 MB safety margin), but only '
+              '${AppFormatters.bytes(device.availableStorageBytes)} is available.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: const Text('Close'),
+              ),
+              FilledButton(
+                onPressed: () {
+                  Navigator.of(ctx).pop();
+                  context.push('/settings/storage');
+                },
+                child: const Text('Storage Management'),
+              ),
+            ],
+          ),
+        );
+        return;
+      }
+
+      final est = compat.evaluate(
+        device: device,
+        modelBytes: variant.totalBytes,
+        mmprojBytes: variant.projectorFile?.sizeBytes ?? 0,
+        contextLength: settings.contextLength,
+        isVision: details.hasVisionCapability,
+        mode: CompatibilityMode.deviceFit,
+      );
+      if (est.level == CompatibilityLevel.tooLarge) {
+        final proceed = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Too large for this device'),
+            content: Text(
+              '${details.summary.displayName} (${variant.quantization}) needs roughly '
+              '${AppFormatters.bytes(est.estimatedRamBytes)} (${est.qualifierLabel}), '
+              'which exceeds your device\'s safe memory budget. Download anyway?',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(ctx).pop(true),
+                child: const Text('Download anyway'),
+              ),
+            ],
+          ),
+        );
+        if (!mounted || proceed != true) return;
+      }
+
       await ref
           .read(downloadManagerProvider)
           .enqueueVariant(details: details, variant: variant);

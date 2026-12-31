@@ -235,6 +235,10 @@ class _ImageUnderstandingScreenState
     final buf = StringBuffer();
     final start = DateTime.now();
 
+    final effectiveContextLength = inference.loadedContextLength > 0
+        ? settings.contextLength.clamp(256, inference.loadedContextLength)
+        : settings.contextLength;
+
     _sub = inference
         .generateStream(
           GenerationRequest(
@@ -242,7 +246,7 @@ class _ImageUnderstandingScreenState
             conversationId: convId,
             systemPrompt: systemPrompt,
             imagePath: persisted.path,
-            contextLength: settings.contextLength,
+            contextLength: effectiveContextLength,
             maxTokens: settings.maxTokens,
             temperature: settings.temperature,
             topP: settings.topP,

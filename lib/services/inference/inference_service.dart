@@ -91,6 +91,7 @@ class InferenceService {
   final LocalMindLlamaBindings? _bindings;
   String? _loadedModelId;
   String? _lastConversationId;
+  int? _lastEffectiveContextLength;
   int _loadedContextLength = 4096;
   DateTime _loadedAtDate = DateTime.now();
   bool _isGenerating = false;
@@ -175,6 +176,7 @@ class InferenceService {
 
     _loadedModelId = modelId;
     _lastConversationId = null;
+    _lastEffectiveContextLength = null;
     _loadedContextLength = contextLength;
     _loadedAtDate = loadTimestamp;
     AppLogger.instance.info(
@@ -187,12 +189,14 @@ class InferenceService {
     _bindings?.unloadModel();
     _loadedModelId = null;
     _lastConversationId = null;
+    _lastEffectiveContextLength = null;
     _isGenerating = false;
   }
 
   void clearCache() {
     _bindings?.clearCache();
     _lastConversationId = null;
+    _lastEffectiveContextLength = null;
   }
 
   void cancelGeneration() {
@@ -303,12 +307,14 @@ class InferenceService {
         request.conversationId != null &&
         _lastConversationId != null &&
         request.conversationId != _lastConversationId;
-    if (switchedConversation ||
-        effectiveCtx != _loadedContextLength ||
-        hasImage) {
+    final changedContext =
+        _lastEffectiveContextLength != null &&
+        effectiveCtx != _lastEffectiveContextLength;
+    if (switchedConversation || changedContext || hasImage) {
       b.clearCache();
     }
     _lastConversationId = request.conversationId;
+    _lastEffectiveContextLength = effectiveCtx;
 
     // 1. Trim oldest turns using the REAL tokenizer to fit context window.
     final List<({String role, String content})> trimmedTurns;
