@@ -1,7 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
-/// Displays a transient SnackBar toast that always auto-hides after 2.5 seconds
-/// and replaces any currently visible toast so notifications never stack up.
+Timer? _activeToastTimer;
+
+/// Displays a transient SnackBar toast that ALWAYS auto-hides after [duration]
+/// (even when an [action] button is attached, overriding Flutter's sticky
+/// action-snackbar behavior) and replaces any currently visible toast.
 void showAppToast(
   BuildContext context,
   String message, {
@@ -10,8 +15,12 @@ void showAppToast(
 }) {
   final messenger = ScaffoldMessenger.maybeOf(context);
   if (messenger == null) return;
+  _activeToastTimer?.cancel();
   messenger.hideCurrentSnackBar();
-  messenger.showSnackBar(
+  final controller = messenger.showSnackBar(
     SnackBar(content: Text(message), duration: duration, action: action),
   );
+  _activeToastTimer = Timer(duration, () {
+    controller.close();
+  });
 }

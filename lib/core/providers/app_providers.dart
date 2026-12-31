@@ -69,6 +69,15 @@ final deviceHardwareInfoProvider = FutureProvider<DeviceHardwareInfo>((ref) {
 });
 
 final storageBreakdownProvider = FutureProvider<StorageBreakdown>((ref) {
+  // Automatically recalculate storage when models, downloads, or chats change.
+  ref.watch(installedModelsProvider);
+  ref.watch(downloadsStreamProvider.select((s) => s.valueOrNull?.length ?? 0));
+  ref.watch(
+    downloadsStreamProvider.select(
+      (s) => s.valueOrNull?.where((d) => d.status == 'completed').length ?? 0,
+    ),
+  );
+  ref.watch(conversationsProvider);
   return ref.watch(modelStorageServiceProvider).calculateBreakdown();
 });
 

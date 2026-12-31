@@ -158,6 +158,27 @@ class InferenceSettings extends Table {
   Set<Column> get primaryKey => {id};
 }
 
+/// Persisted manifest of every expected file in a model installation group
+/// (all required shards + optional projector). Validation runs against this
+/// table rather than remaining download rows so cancelling/deleting a download
+/// can never let a partial split model be marked installed.
+class InstallationManifests extends Table {
+  TextColumn get id => text()();
+  TextColumn get modelId => text()();
+  TextColumn get revision => text().withDefault(const Constant('main'))();
+  TextColumn get filename => text()();
+  TextColumn get fileType => text().withDefault(const Constant('model'))();
+  IntColumn get expectedSize => integer().withDefault(const Constant(0))();
+  TextColumn get expectedSha256 => text().nullable()();
+  BoolColumn get isRequired => boolean().withDefault(const Constant(true))();
+  TextColumn get status => text().withDefault(const Constant('pending'))();
+  // pending | installed | cancelled | failed
+  DateTimeColumn get updatedAt => dateTime()();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
 @DriftDatabase(
   tables: [
     Models,
@@ -168,13 +189,14 @@ class InferenceSettings extends Table {
     Downloads,
     AppSettings,
     InferenceSettings,
+    InstallationManifests,
   ],
 )
 class AppDatabase extends _$AppDatabase {
   AppDatabase([QueryExecutor? executor]) : super(executor ?? _openConnection());
 
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 3;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -188,6 +210,12 @@ class AppDatabase extends _$AppDatabase {
     onUpgrade: (m, from, to) async {
       if (from < 2) {
         await _createIndexes();
+      }
+      if (from < 3) {
+        await m.createTable(installationManifests);
+        await customStatement(
+          'CREATE INDEX IF NOT EXISTS idx_manifest_model ON installation_manifests (model_id)',
+        );
       }
     },
     beforeOpen: (details) async {
@@ -214,14 +242,18 @@ class AppDatabase extends _$AppDatabase {
     await customStatement(
       'CREATE INDEX IF NOT EXISTS idx_downloads_model ON downloads (model_id)',
     );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_manifest_model ON installation_manifests (model_id)',
+    );
   }
 
   // ---- Startup recovery ----
-  Future<void> recoverOnStartup() async {
+  /// Idempotent startup recovery that never deletes recoverable user data.
+  Future<void> recoverOnStartup({bool verifyFilesOnDisk = true}) async {
     await transaction(() async {
-      // Mark any models left as loaded after a crash as unloaded.
+      // 1. Mark any models left as loaded after a crash as unloaded.
       await update(models).write(const ModelsCompanion(isLoaded: Value(false)));
-      // Mark any in-flight downloads as paused so user can resume safely.
+      // 2. Mark any in-flight downloads as paused so user can resume safely.
       await (update(downloads)..where(
             (d) =>
                 d.status.isIn(const ['downloading', 'verifying', 'installing']),
@@ -232,15 +264,58 @@ class AppDatabase extends _$AppDatabase {
               updatedAt: Value(DateTime.now()),
             ),
           );
-      // Remove any leftover cancelled download entries.
+      // 3. Remove any leftover cancelled download entries.
       await (delete(
         downloads,
       )..where((d) => d.status.equals('cancelled'))).go();
-      // Never treat a row with an empty primary model path as installed.
+      // 4. Never treat a row with an empty primary model path as installed.
       await (update(models)..where(
             (m) => m.isInstalled.equals(true) & m.localModelPath.equals(''),
           ))
           .write(const ModelsCompanion(isInstalled: Value(false)));
+
+      if (!verifyFilesOnDisk) return;
+
+      // 5. Reconcile installed models against persisted manifests and disk files.
+      final installedRows = await (select(
+        models,
+      )..where((m) => m.isInstalled.equals(true))).get();
+      for (final model in installedRows) {
+        final primaryExists = await File(model.localModelPath).exists();
+        if (!primaryExists) {
+          await (update(models)..where((m) => m.id.equals(model.id))).write(
+            const ModelsCompanion(isInstalled: Value(false)),
+          );
+          continue;
+        }
+
+        final manifestRows = await (select(
+          installationManifests,
+        )..where((r) => r.modelId.equals(model.id))).get();
+        final requiredRows = manifestRows.where((r) => r.isRequired).toList();
+        if (requiredRows.isNotEmpty) {
+          final files = await (select(
+            modelFiles,
+          )..where((f) => f.modelId.equals(model.id))).get();
+          final fileByName = {for (final f in files) f.filename: f};
+          var allPresent = true;
+          for (final req in requiredRows) {
+            final mf = fileByName[req.filename];
+            if (req.status != 'installed' ||
+                mf == null ||
+                mf.downloadStatus != 'completed' ||
+                !await File(mf.filePath).exists()) {
+              allPresent = false;
+              break;
+            }
+          }
+          if (!allPresent) {
+            await (update(models)..where((m) => m.id.equals(model.id))).write(
+              const ModelsCompanion(isInstalled: Value(false)),
+            );
+          }
+        }
+      }
     });
   }
 

@@ -5049,6 +5049,622 @@ class InferenceSettingsCompanion extends UpdateCompanion<InferenceSetting> {
   }
 }
 
+class $InstallationManifestsTable extends InstallationManifests
+    with TableInfo<$InstallationManifestsTable, InstallationManifest> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $InstallationManifestsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _modelIdMeta = const VerificationMeta(
+    'modelId',
+  );
+  @override
+  late final GeneratedColumn<String> modelId = GeneratedColumn<String>(
+    'model_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _revisionMeta = const VerificationMeta(
+    'revision',
+  );
+  @override
+  late final GeneratedColumn<String> revision = GeneratedColumn<String>(
+    'revision',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('main'),
+  );
+  static const VerificationMeta _filenameMeta = const VerificationMeta(
+    'filename',
+  );
+  @override
+  late final GeneratedColumn<String> filename = GeneratedColumn<String>(
+    'filename',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _fileTypeMeta = const VerificationMeta(
+    'fileType',
+  );
+  @override
+  late final GeneratedColumn<String> fileType = GeneratedColumn<String>(
+    'file_type',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('model'),
+  );
+  static const VerificationMeta _expectedSizeMeta = const VerificationMeta(
+    'expectedSize',
+  );
+  @override
+  late final GeneratedColumn<int> expectedSize = GeneratedColumn<int>(
+    'expected_size',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _expectedSha256Meta = const VerificationMeta(
+    'expectedSha256',
+  );
+  @override
+  late final GeneratedColumn<String> expectedSha256 = GeneratedColumn<String>(
+    'expected_sha256',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _isRequiredMeta = const VerificationMeta(
+    'isRequired',
+  );
+  @override
+  late final GeneratedColumn<bool> isRequired = GeneratedColumn<bool>(
+    'is_required',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("is_required" IN (0, 1))',
+    ),
+    defaultValue: const Constant(true),
+  );
+  static const VerificationMeta _statusMeta = const VerificationMeta('status');
+  @override
+  late final GeneratedColumn<String> status = GeneratedColumn<String>(
+    'status',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('pending'),
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> updatedAt = GeneratedColumn<DateTime>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    modelId,
+    revision,
+    filename,
+    fileType,
+    expectedSize,
+    expectedSha256,
+    isRequired,
+    status,
+    updatedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'installation_manifests';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<InstallationManifest> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('model_id')) {
+      context.handle(
+        _modelIdMeta,
+        modelId.isAcceptableOrUnknown(data['model_id']!, _modelIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_modelIdMeta);
+    }
+    if (data.containsKey('revision')) {
+      context.handle(
+        _revisionMeta,
+        revision.isAcceptableOrUnknown(data['revision']!, _revisionMeta),
+      );
+    }
+    if (data.containsKey('filename')) {
+      context.handle(
+        _filenameMeta,
+        filename.isAcceptableOrUnknown(data['filename']!, _filenameMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_filenameMeta);
+    }
+    if (data.containsKey('file_type')) {
+      context.handle(
+        _fileTypeMeta,
+        fileType.isAcceptableOrUnknown(data['file_type']!, _fileTypeMeta),
+      );
+    }
+    if (data.containsKey('expected_size')) {
+      context.handle(
+        _expectedSizeMeta,
+        expectedSize.isAcceptableOrUnknown(
+          data['expected_size']!,
+          _expectedSizeMeta,
+        ),
+      );
+    }
+    if (data.containsKey('expected_sha256')) {
+      context.handle(
+        _expectedSha256Meta,
+        expectedSha256.isAcceptableOrUnknown(
+          data['expected_sha256']!,
+          _expectedSha256Meta,
+        ),
+      );
+    }
+    if (data.containsKey('is_required')) {
+      context.handle(
+        _isRequiredMeta,
+        isRequired.isAcceptableOrUnknown(data['is_required']!, _isRequiredMeta),
+      );
+    }
+    if (data.containsKey('status')) {
+      context.handle(
+        _statusMeta,
+        status.isAcceptableOrUnknown(data['status']!, _statusMeta),
+      );
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  InstallationManifest map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return InstallationManifest(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      modelId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}model_id'],
+      )!,
+      revision: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}revision'],
+      )!,
+      filename: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}filename'],
+      )!,
+      fileType: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}file_type'],
+      )!,
+      expectedSize: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}expected_size'],
+      )!,
+      expectedSha256: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}expected_sha256'],
+      ),
+      isRequired: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}is_required'],
+      )!,
+      status: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}status'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}updated_at'],
+      )!,
+    );
+  }
+
+  @override
+  $InstallationManifestsTable createAlias(String alias) {
+    return $InstallationManifestsTable(attachedDatabase, alias);
+  }
+}
+
+class InstallationManifest extends DataClass
+    implements Insertable<InstallationManifest> {
+  final String id;
+  final String modelId;
+  final String revision;
+  final String filename;
+  final String fileType;
+  final int expectedSize;
+  final String? expectedSha256;
+  final bool isRequired;
+  final String status;
+  final DateTime updatedAt;
+  const InstallationManifest({
+    required this.id,
+    required this.modelId,
+    required this.revision,
+    required this.filename,
+    required this.fileType,
+    required this.expectedSize,
+    this.expectedSha256,
+    required this.isRequired,
+    required this.status,
+    required this.updatedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['model_id'] = Variable<String>(modelId);
+    map['revision'] = Variable<String>(revision);
+    map['filename'] = Variable<String>(filename);
+    map['file_type'] = Variable<String>(fileType);
+    map['expected_size'] = Variable<int>(expectedSize);
+    if (!nullToAbsent || expectedSha256 != null) {
+      map['expected_sha256'] = Variable<String>(expectedSha256);
+    }
+    map['is_required'] = Variable<bool>(isRequired);
+    map['status'] = Variable<String>(status);
+    map['updated_at'] = Variable<DateTime>(updatedAt);
+    return map;
+  }
+
+  InstallationManifestsCompanion toCompanion(bool nullToAbsent) {
+    return InstallationManifestsCompanion(
+      id: Value(id),
+      modelId: Value(modelId),
+      revision: Value(revision),
+      filename: Value(filename),
+      fileType: Value(fileType),
+      expectedSize: Value(expectedSize),
+      expectedSha256: expectedSha256 == null && nullToAbsent
+          ? const Value.absent()
+          : Value(expectedSha256),
+      isRequired: Value(isRequired),
+      status: Value(status),
+      updatedAt: Value(updatedAt),
+    );
+  }
+
+  factory InstallationManifest.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return InstallationManifest(
+      id: serializer.fromJson<String>(json['id']),
+      modelId: serializer.fromJson<String>(json['modelId']),
+      revision: serializer.fromJson<String>(json['revision']),
+      filename: serializer.fromJson<String>(json['filename']),
+      fileType: serializer.fromJson<String>(json['fileType']),
+      expectedSize: serializer.fromJson<int>(json['expectedSize']),
+      expectedSha256: serializer.fromJson<String?>(json['expectedSha256']),
+      isRequired: serializer.fromJson<bool>(json['isRequired']),
+      status: serializer.fromJson<String>(json['status']),
+      updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'modelId': serializer.toJson<String>(modelId),
+      'revision': serializer.toJson<String>(revision),
+      'filename': serializer.toJson<String>(filename),
+      'fileType': serializer.toJson<String>(fileType),
+      'expectedSize': serializer.toJson<int>(expectedSize),
+      'expectedSha256': serializer.toJson<String?>(expectedSha256),
+      'isRequired': serializer.toJson<bool>(isRequired),
+      'status': serializer.toJson<String>(status),
+      'updatedAt': serializer.toJson<DateTime>(updatedAt),
+    };
+  }
+
+  InstallationManifest copyWith({
+    String? id,
+    String? modelId,
+    String? revision,
+    String? filename,
+    String? fileType,
+    int? expectedSize,
+    Value<String?> expectedSha256 = const Value.absent(),
+    bool? isRequired,
+    String? status,
+    DateTime? updatedAt,
+  }) => InstallationManifest(
+    id: id ?? this.id,
+    modelId: modelId ?? this.modelId,
+    revision: revision ?? this.revision,
+    filename: filename ?? this.filename,
+    fileType: fileType ?? this.fileType,
+    expectedSize: expectedSize ?? this.expectedSize,
+    expectedSha256: expectedSha256.present
+        ? expectedSha256.value
+        : this.expectedSha256,
+    isRequired: isRequired ?? this.isRequired,
+    status: status ?? this.status,
+    updatedAt: updatedAt ?? this.updatedAt,
+  );
+  InstallationManifest copyWithCompanion(InstallationManifestsCompanion data) {
+    return InstallationManifest(
+      id: data.id.present ? data.id.value : this.id,
+      modelId: data.modelId.present ? data.modelId.value : this.modelId,
+      revision: data.revision.present ? data.revision.value : this.revision,
+      filename: data.filename.present ? data.filename.value : this.filename,
+      fileType: data.fileType.present ? data.fileType.value : this.fileType,
+      expectedSize: data.expectedSize.present
+          ? data.expectedSize.value
+          : this.expectedSize,
+      expectedSha256: data.expectedSha256.present
+          ? data.expectedSha256.value
+          : this.expectedSha256,
+      isRequired: data.isRequired.present
+          ? data.isRequired.value
+          : this.isRequired,
+      status: data.status.present ? data.status.value : this.status,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('InstallationManifest(')
+          ..write('id: $id, ')
+          ..write('modelId: $modelId, ')
+          ..write('revision: $revision, ')
+          ..write('filename: $filename, ')
+          ..write('fileType: $fileType, ')
+          ..write('expectedSize: $expectedSize, ')
+          ..write('expectedSha256: $expectedSha256, ')
+          ..write('isRequired: $isRequired, ')
+          ..write('status: $status, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    modelId,
+    revision,
+    filename,
+    fileType,
+    expectedSize,
+    expectedSha256,
+    isRequired,
+    status,
+    updatedAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is InstallationManifest &&
+          other.id == this.id &&
+          other.modelId == this.modelId &&
+          other.revision == this.revision &&
+          other.filename == this.filename &&
+          other.fileType == this.fileType &&
+          other.expectedSize == this.expectedSize &&
+          other.expectedSha256 == this.expectedSha256 &&
+          other.isRequired == this.isRequired &&
+          other.status == this.status &&
+          other.updatedAt == this.updatedAt);
+}
+
+class InstallationManifestsCompanion
+    extends UpdateCompanion<InstallationManifest> {
+  final Value<String> id;
+  final Value<String> modelId;
+  final Value<String> revision;
+  final Value<String> filename;
+  final Value<String> fileType;
+  final Value<int> expectedSize;
+  final Value<String?> expectedSha256;
+  final Value<bool> isRequired;
+  final Value<String> status;
+  final Value<DateTime> updatedAt;
+  final Value<int> rowid;
+  const InstallationManifestsCompanion({
+    this.id = const Value.absent(),
+    this.modelId = const Value.absent(),
+    this.revision = const Value.absent(),
+    this.filename = const Value.absent(),
+    this.fileType = const Value.absent(),
+    this.expectedSize = const Value.absent(),
+    this.expectedSha256 = const Value.absent(),
+    this.isRequired = const Value.absent(),
+    this.status = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  InstallationManifestsCompanion.insert({
+    required String id,
+    required String modelId,
+    this.revision = const Value.absent(),
+    required String filename,
+    this.fileType = const Value.absent(),
+    this.expectedSize = const Value.absent(),
+    this.expectedSha256 = const Value.absent(),
+    this.isRequired = const Value.absent(),
+    this.status = const Value.absent(),
+    required DateTime updatedAt,
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       modelId = Value(modelId),
+       filename = Value(filename),
+       updatedAt = Value(updatedAt);
+  static Insertable<InstallationManifest> custom({
+    Expression<String>? id,
+    Expression<String>? modelId,
+    Expression<String>? revision,
+    Expression<String>? filename,
+    Expression<String>? fileType,
+    Expression<int>? expectedSize,
+    Expression<String>? expectedSha256,
+    Expression<bool>? isRequired,
+    Expression<String>? status,
+    Expression<DateTime>? updatedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (modelId != null) 'model_id': modelId,
+      if (revision != null) 'revision': revision,
+      if (filename != null) 'filename': filename,
+      if (fileType != null) 'file_type': fileType,
+      if (expectedSize != null) 'expected_size': expectedSize,
+      if (expectedSha256 != null) 'expected_sha256': expectedSha256,
+      if (isRequired != null) 'is_required': isRequired,
+      if (status != null) 'status': status,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  InstallationManifestsCompanion copyWith({
+    Value<String>? id,
+    Value<String>? modelId,
+    Value<String>? revision,
+    Value<String>? filename,
+    Value<String>? fileType,
+    Value<int>? expectedSize,
+    Value<String?>? expectedSha256,
+    Value<bool>? isRequired,
+    Value<String>? status,
+    Value<DateTime>? updatedAt,
+    Value<int>? rowid,
+  }) {
+    return InstallationManifestsCompanion(
+      id: id ?? this.id,
+      modelId: modelId ?? this.modelId,
+      revision: revision ?? this.revision,
+      filename: filename ?? this.filename,
+      fileType: fileType ?? this.fileType,
+      expectedSize: expectedSize ?? this.expectedSize,
+      expectedSha256: expectedSha256 ?? this.expectedSha256,
+      isRequired: isRequired ?? this.isRequired,
+      status: status ?? this.status,
+      updatedAt: updatedAt ?? this.updatedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (modelId.present) {
+      map['model_id'] = Variable<String>(modelId.value);
+    }
+    if (revision.present) {
+      map['revision'] = Variable<String>(revision.value);
+    }
+    if (filename.present) {
+      map['filename'] = Variable<String>(filename.value);
+    }
+    if (fileType.present) {
+      map['file_type'] = Variable<String>(fileType.value);
+    }
+    if (expectedSize.present) {
+      map['expected_size'] = Variable<int>(expectedSize.value);
+    }
+    if (expectedSha256.present) {
+      map['expected_sha256'] = Variable<String>(expectedSha256.value);
+    }
+    if (isRequired.present) {
+      map['is_required'] = Variable<bool>(isRequired.value);
+    }
+    if (status.present) {
+      map['status'] = Variable<String>(status.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<DateTime>(updatedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('InstallationManifestsCompanion(')
+          ..write('id: $id, ')
+          ..write('modelId: $modelId, ')
+          ..write('revision: $revision, ')
+          ..write('filename: $filename, ')
+          ..write('fileType: $fileType, ')
+          ..write('expectedSize: $expectedSize, ')
+          ..write('expectedSha256: $expectedSha256, ')
+          ..write('isRequired: $isRequired, ')
+          ..write('status: $status, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -5061,6 +5677,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $AppSettingsTable appSettings = $AppSettingsTable(this);
   late final $InferenceSettingsTable inferenceSettings =
       $InferenceSettingsTable(this);
+  late final $InstallationManifestsTable installationManifests =
+      $InstallationManifestsTable(this);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -5074,6 +5692,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     downloads,
     appSettings,
     inferenceSettings,
+    installationManifests,
   ];
   @override
   StreamQueryUpdateRules get streamUpdateRules => const StreamQueryUpdateRules([
@@ -8210,6 +8829,326 @@ typedef $$InferenceSettingsTableProcessedTableManager =
       InferenceSetting,
       PrefetchHooks Function()
     >;
+typedef $$InstallationManifestsTableCreateCompanionBuilder =
+    InstallationManifestsCompanion Function({
+      required String id,
+      required String modelId,
+      Value<String> revision,
+      required String filename,
+      Value<String> fileType,
+      Value<int> expectedSize,
+      Value<String?> expectedSha256,
+      Value<bool> isRequired,
+      Value<String> status,
+      required DateTime updatedAt,
+      Value<int> rowid,
+    });
+typedef $$InstallationManifestsTableUpdateCompanionBuilder =
+    InstallationManifestsCompanion Function({
+      Value<String> id,
+      Value<String> modelId,
+      Value<String> revision,
+      Value<String> filename,
+      Value<String> fileType,
+      Value<int> expectedSize,
+      Value<String?> expectedSha256,
+      Value<bool> isRequired,
+      Value<String> status,
+      Value<DateTime> updatedAt,
+      Value<int> rowid,
+    });
+
+class $$InstallationManifestsTableFilterComposer
+    extends Composer<_$AppDatabase, $InstallationManifestsTable> {
+  $$InstallationManifestsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get modelId => $composableBuilder(
+    column: $table.modelId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get revision => $composableBuilder(
+    column: $table.revision,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get filename => $composableBuilder(
+    column: $table.filename,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get fileType => $composableBuilder(
+    column: $table.fileType,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get expectedSize => $composableBuilder(
+    column: $table.expectedSize,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get expectedSha256 => $composableBuilder(
+    column: $table.expectedSha256,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get isRequired => $composableBuilder(
+    column: $table.isRequired,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$InstallationManifestsTableOrderingComposer
+    extends Composer<_$AppDatabase, $InstallationManifestsTable> {
+  $$InstallationManifestsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get modelId => $composableBuilder(
+    column: $table.modelId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get revision => $composableBuilder(
+    column: $table.revision,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get filename => $composableBuilder(
+    column: $table.filename,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get fileType => $composableBuilder(
+    column: $table.fileType,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get expectedSize => $composableBuilder(
+    column: $table.expectedSize,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get expectedSha256 => $composableBuilder(
+    column: $table.expectedSha256,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get isRequired => $composableBuilder(
+    column: $table.isRequired,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$InstallationManifestsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $InstallationManifestsTable> {
+  $$InstallationManifestsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get modelId =>
+      $composableBuilder(column: $table.modelId, builder: (column) => column);
+
+  GeneratedColumn<String> get revision =>
+      $composableBuilder(column: $table.revision, builder: (column) => column);
+
+  GeneratedColumn<String> get filename =>
+      $composableBuilder(column: $table.filename, builder: (column) => column);
+
+  GeneratedColumn<String> get fileType =>
+      $composableBuilder(column: $table.fileType, builder: (column) => column);
+
+  GeneratedColumn<int> get expectedSize => $composableBuilder(
+    column: $table.expectedSize,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get expectedSha256 => $composableBuilder(
+    column: $table.expectedSha256,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get isRequired => $composableBuilder(
+    column: $table.isRequired,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get status =>
+      $composableBuilder(column: $table.status, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+}
+
+class $$InstallationManifestsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $InstallationManifestsTable,
+          InstallationManifest,
+          $$InstallationManifestsTableFilterComposer,
+          $$InstallationManifestsTableOrderingComposer,
+          $$InstallationManifestsTableAnnotationComposer,
+          $$InstallationManifestsTableCreateCompanionBuilder,
+          $$InstallationManifestsTableUpdateCompanionBuilder,
+          (
+            InstallationManifest,
+            BaseReferences<
+              _$AppDatabase,
+              $InstallationManifestsTable,
+              InstallationManifest
+            >,
+          ),
+          InstallationManifest,
+          PrefetchHooks Function()
+        > {
+  $$InstallationManifestsTableTableManager(
+    _$AppDatabase db,
+    $InstallationManifestsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$InstallationManifestsTableFilterComposer(
+                $db: db,
+                $table: table,
+              ),
+          createOrderingComposer: () =>
+              $$InstallationManifestsTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$InstallationManifestsTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String> modelId = const Value.absent(),
+                Value<String> revision = const Value.absent(),
+                Value<String> filename = const Value.absent(),
+                Value<String> fileType = const Value.absent(),
+                Value<int> expectedSize = const Value.absent(),
+                Value<String?> expectedSha256 = const Value.absent(),
+                Value<bool> isRequired = const Value.absent(),
+                Value<String> status = const Value.absent(),
+                Value<DateTime> updatedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => InstallationManifestsCompanion(
+                id: id,
+                modelId: modelId,
+                revision: revision,
+                filename: filename,
+                fileType: fileType,
+                expectedSize: expectedSize,
+                expectedSha256: expectedSha256,
+                isRequired: isRequired,
+                status: status,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                required String modelId,
+                Value<String> revision = const Value.absent(),
+                required String filename,
+                Value<String> fileType = const Value.absent(),
+                Value<int> expectedSize = const Value.absent(),
+                Value<String?> expectedSha256 = const Value.absent(),
+                Value<bool> isRequired = const Value.absent(),
+                Value<String> status = const Value.absent(),
+                required DateTime updatedAt,
+                Value<int> rowid = const Value.absent(),
+              }) => InstallationManifestsCompanion.insert(
+                id: id,
+                modelId: modelId,
+                revision: revision,
+                filename: filename,
+                fileType: fileType,
+                expectedSize: expectedSize,
+                expectedSha256: expectedSha256,
+                isRequired: isRequired,
+                status: status,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$InstallationManifestsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $InstallationManifestsTable,
+      InstallationManifest,
+      $$InstallationManifestsTableFilterComposer,
+      $$InstallationManifestsTableOrderingComposer,
+      $$InstallationManifestsTableAnnotationComposer,
+      $$InstallationManifestsTableCreateCompanionBuilder,
+      $$InstallationManifestsTableUpdateCompanionBuilder,
+      (
+        InstallationManifest,
+        BaseReferences<
+          _$AppDatabase,
+          $InstallationManifestsTable,
+          InstallationManifest
+        >,
+      ),
+      InstallationManifest,
+      PrefetchHooks Function()
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -8230,4 +9169,6 @@ class $AppDatabaseManager {
       $$AppSettingsTableTableManager(_db, _db.appSettings);
   $$InferenceSettingsTableTableManager get inferenceSettings =>
       $$InferenceSettingsTableTableManager(_db, _db.inferenceSettings);
+  $$InstallationManifestsTableTableManager get installationManifests =>
+      $$InstallationManifestsTableTableManager(_db, _db.installationManifests);
 }

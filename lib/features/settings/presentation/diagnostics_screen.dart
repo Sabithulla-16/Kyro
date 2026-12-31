@@ -28,8 +28,12 @@ class DiagnosticsScreen extends ConsumerWidget {
             tooltip: 'Copy logs',
             icon: const Icon(AppIcons.copy),
             onPressed: () {
-              Clipboard.setData(ClipboardData(text: logger.exportText()));
-              showAppToast(context, 'Sanitized logs copied');
+              final text = logger.entries
+                  .where((e) => e.tag.toUpperCase() != 'HF')
+                  .map((e) => e.format())
+                  .join('\n');
+              Clipboard.setData(ClipboardData(text: text));
+              showAppToast(context, 'Runtime logs copied');
             },
           ),
           IconButton(
@@ -80,11 +84,15 @@ class DiagnosticsScreen extends ConsumerWidget {
             child: ValueListenableBuilder<int>(
               valueListenable: logger.version,
               builder: (context, _, _) {
-                final entries = logger.entries.reversed.toList(growable: false);
+                final entries = logger.entries
+                    .where((e) => e.tag.toUpperCase() != 'HF')
+                    .toList(growable: false)
+                    .reversed
+                    .toList(growable: false);
                 if (entries.isEmpty) {
                   return Center(
                     child: Text(
-                      'No log entries recorded yet.',
+                      'No runtime log entries recorded yet.',
                       style: Theme.of(
                         context,
                       ).textTheme.bodySmall?.copyWith(color: p.muted),

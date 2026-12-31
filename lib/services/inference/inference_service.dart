@@ -359,8 +359,30 @@ class InferenceService {
     final imagePtr = hasImage ? request.imagePath!.toNativeUtf8() : ffi.nullptr;
     final utf8Buffer = Utf8StreamBuffer();
     _isGenerating = true;
+    final genStartedAt = DateTime.now();
+    var streamedTokens = 0;
+    var lastMetricsPush = genStartedAt;
+    var completed = false;
+    var cleanedUp = false;
 
     late final ffi.NativeCallable<LmTokenCallbackNative> callable;
+
+    void cleanupNative({String error = ''}) {
+      if (cleanedUp) return;
+      cleanedUp = true;
+      _isGenerating = false;
+      calloc.free(promptPtr);
+      if (imagePtr != ffi.nullptr) calloc.free(imagePtr);
+      callable.close();
+      if (!controller.isClosed) {
+        if (error.isNotEmpty && _lastMetrics.generatedTokens == 0) {
+          AppLogger.instance.error('Inference', 'Generation error: $error');
+          controller.addError(InferenceException(error));
+        }
+        controller.close();
+      }
+    }
+
     callable = ffi.NativeCallable<LmTokenCallbackNative>.listener((
       ffi.Pointer<ffi.Uint8> data,
       int len,
@@ -369,29 +391,36 @@ class InferenceService {
       if (len > 0 && data != ffi.nullptr) {
         final bytes = data.asTypedList(len).toList(growable: false);
         malloc.free(data);
+        streamedTokens++;
         final text = utf8Buffer.add(bytes);
         if (text.isNotEmpty && !controller.isClosed) {
           controller.add(text);
         }
+        final now = DateTime.now();
+        if (now.difference(lastMetricsPush).inMilliseconds >= 250) {
+          lastMetricsPush = now;
+          final elapsedMs = now.difference(genStartedAt).inMilliseconds;
+          metricsNotifier.value = InferenceMetrics(
+            tokensPerSecond: elapsedMs > 0
+                ? (streamedTokens * 1000.0) / elapsedMs
+                : 0,
+            generatedTokens: streamedTokens,
+            promptTokens: _lastMetrics.promptTokens,
+            contextUsed: _lastMetrics.promptTokens + streamedTokens,
+            contextTotal: effectiveCtx,
+            generationDurationMs: elapsedMs,
+          );
+        }
       }
-      if (done != 0) {
+      if (done != 0 && !completed) {
+        completed = true;
         final tail = utf8Buffer.flush();
         if (tail.isNotEmpty && !controller.isClosed) {
           controller.add(tail);
         }
         _refreshMetrics(b);
         final err = b.lastError().toDartString();
-        _isGenerating = false;
-        calloc.free(promptPtr);
-        if (imagePtr != ffi.nullptr) calloc.free(imagePtr);
-        callable.close();
-        if (!controller.isClosed) {
-          if (err.isNotEmpty && _lastMetrics.generatedTokens == 0) {
-            AppLogger.instance.error('Inference', 'Generation error: $err');
-            controller.addError(InferenceException(err));
-          }
-          controller.close();
-        }
+        cleanupNative(error: err);
       }
     });
 
@@ -417,19 +446,12 @@ class InferenceService {
           );
 
     if (startCode != 0) {
-      _isGenerating = false;
       final err = b.lastError().toDartString();
-      calloc.free(promptPtr);
-      if (imagePtr != ffi.nullptr) calloc.free(imagePtr);
-      callable.close();
-      controller.addError(
-        InferenceException(
-          err.isNotEmpty
-              ? err
-              : 'Could not start generation. Please try again.',
-        ),
+      cleanupNative(
+        error: err.isNotEmpty
+            ? err
+            : 'Could not start generation. Please try again.',
       );
-      controller.close();
     }
 
     return controller.stream;

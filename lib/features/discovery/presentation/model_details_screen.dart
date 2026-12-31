@@ -285,15 +285,11 @@ class _ModelDetailsScreenState extends ConsumerState<ModelDetailsScreen> {
           .read(downloadManagerProvider)
           .enqueueVariant(details: details, variant: variant);
       if (!mounted) return;
+      context.go('/downloads');
       showAppToast(
         context,
         'Added ${details.summary.displayName} (${variant.quantization}) to downloads.',
-        action: SnackBarAction(
-          label: 'View',
-          onPressed: () => context.go('/downloads'),
-        ),
       );
-      context.go('/downloads');
     } catch (e) {
       if (!mounted) return;
       showAppToast(context, 'Failed to start download: $e');

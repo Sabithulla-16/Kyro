@@ -14,8 +14,8 @@ void main() {
     await db.close();
   });
 
-  test('schemaVersion is 2 and creates expected indexes', () async {
-    expect(db.schemaVersion, 2);
+  test('schemaVersion is 3 and creates expected indexes', () async {
+    expect(db.schemaVersion, 3);
     // Trigger creation.
     await db.getInferenceSettings();
 
@@ -35,6 +35,7 @@ void main() {
         'idx_attachments_msg',
         'idx_downloads_status',
         'idx_downloads_model',
+        'idx_manifest_model',
       ]),
     );
   });

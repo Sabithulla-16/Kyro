@@ -41,3 +41,34 @@ jobs:
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror native/tests/prefix_test.cpp -o /tmp/prefix_test
           /tmp/prefix_test
+
+  android-build:
+    name: Android ARM64 debug APK build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.41.2'
+          channel: stable
+          cache: true
+
+      - name: Clone pinned llama.cpp commit (strip BOM, hash only)
+        run: |
+          LLAMA_COMMIT="$(sed '1s/^\xEF\xBB\xBF//' native/LLAMA_CPP_COMMIT.txt | head -n 1 | tr -d '\r\n ')"
+          echo "Using llama.cpp commit: ${LLAMA_COMMIT}"
+          test -n "${LLAMA_COMMIT}"
+          git clone https://github.com/ggml-org/llama.cpp.git native/llama.cpp
+          git -C native/llama.cpp checkout "${LLAMA_COMMIT}"
+
+      - name: Get Flutter dependencies
+        run: flutter pub get
+
+      - name: Build Android ARM64 debug APK
+        run: flutter build apk --debug --target-platform android-arm64
