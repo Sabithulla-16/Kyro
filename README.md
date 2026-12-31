@@ -90,13 +90,13 @@ flowchart TD
 ## Workflow (Start to End)
 
 ```mermaid
-flowchart TD
-    A["1. Discover Models\nBrowse & search GGUF repos on Hugging Face"] --> B["2. Check Compatibility\nEstimate RAM from weights, KV cache & context"]
-    B --> C["3. Download & Resume\nPinned revision, HTTP 206/416, retries, FGS alert"]
-    C --> D["4. Verify & Install\nGGUF header, SHA-256, manifest check, safe staging"]
-    D --> E["5. Load Model\nUnload previous, check live RAM, init llama.cpp (+ libmtmd)"]
-    E --> F["6. Offline Chat & Vision\nKV prefix reuse, streaming UTF-8, Markdown & LaTeX"]
-    F --> G["7. Persist & Manage\nSave chats/attachments locally, auto-update storage & logs"]
+flowchart LR
+    A["1. Discover\nGGUF repos"] --> B["2. Fit Check\nRAM & KV est."]
+    B --> C["3. Download\nRange/416 & retry"]
+    C --> D["4. Verify & Install\nSHA-256 & manifest"]
+    D --> E["5. Load\nllama.cpp + mtmd"]
+    E --> F["6. Offline Chat\nText & vision"]
+    F --> G["7. Persist\nChats & storage"]
 ```
 
 1. **Discover Models** — Queries Hugging Face Hub live with the `gguf` filter, groups split shards, pairs compatible `mmproj` vision projectors conservatively, and caches metadata locally.
