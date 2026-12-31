@@ -5,7 +5,6 @@ import 'package:dio/dio.dart';
 import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:path/path.dart' as p;
 import 'package:uuid/uuid.dart';
 
 import '../../core/database/app_database.dart';
@@ -44,10 +43,14 @@ class ModelDownloadManager {
     required ModelInstallationService installer,
     required SecureTokenService tokenService,
     Dio? dio,
+    int maxConcurrentDownloads = 2,
+    int maxRetries = 3,
   }) : _db = db,
        _storage = storage,
        _installer = installer,
        _tokenService = tokenService,
+       _maxConcurrentDownloads = maxConcurrentDownloads.clamp(1, 4),
+       _maxRetries = maxRetries.clamp(0, 5),
        _dio =
            dio ??
            Dio(
@@ -62,6 +65,8 @@ class ModelDownloadManager {
   final ModelStorageService _storage;
   final ModelInstallationService _installer;
   final SecureTokenService _tokenService;
+  final int _maxConcurrentDownloads;
+  final int _maxRetries;
   final Dio _dio;
   final _uuid = const Uuid();
 
@@ -93,14 +98,32 @@ class ModelDownloadManager {
 
     final ids = <String>[];
     for (final (file, fileType) in filesToDownload) {
+      // Prevent duplicate downloads for identical model file + pinned revision.
+      final existing =
+          await (_db.select(_db.downloads)..where(
+                (d) =>
+                    d.modelId.equals(modelId) &
+                    d.filename.equals(file.filename) &
+                    d.revision.equals(details.revision) &
+                    d.status.isNotIn(const ['failed', 'cancelled']),
+              ))
+              .getSingleOrNull();
+      if (existing != null) {
+        ids.add(existing.id);
+        continue;
+      }
+
       final id = _uuid.v4();
       final url = GgufParser.buildDownloadUrl(
         repoId: details.summary.id,
         revision: details.revision,
         filepath: file.path,
       );
-      final tempPath = p.join(tempDir.path, '${modelId}_${file.filename}.part');
-      final finalPath = p.join(modelDir.path, file.filename);
+      final tempPath = _storage.resolveSafeChildPath(
+        tempDir,
+        '${modelId}_${file.filename}.part',
+      );
+      final finalPath = _storage.resolveSafeChildPath(modelDir, file.filename);
       final now = DateTime.now();
 
       await _db
@@ -130,10 +153,8 @@ class ModelDownloadManager {
       ids.add(id);
     }
 
-    // Start the first queued file automatically.
-    if (ids.isNotEmpty) {
-      unawaited(startOrResume(ids.first));
-    }
+    // Start up to `_maxConcurrentDownloads` queued files automatically.
+    await _startNextQueued();
     return ids;
   }
 
@@ -161,87 +182,129 @@ class ModelDownloadManager {
         await tempFile.parent.create(recursive: true);
       }
 
-      var existingBytes = await tempFile.exists() ? await tempFile.length() : 0;
-      final resolved = await _resolveRedirectSafe(
-        Uri.parse(record.downloadUrl),
-        rangeStart: existingBytes > 0 ? existingBytes : null,
-        cancelToken: cancelToken,
-      );
-
-      final statusCode = resolved.statusCode ?? 0;
-      // Only append if the server explicitly honoured our HTTP Range request (206).
-      final appendMode = existingBytes > 0 && statusCode == 206;
-      if (existingBytes > 0 && !appendMode) {
-        AppLogger.instance.warning(
-          'Download',
-          'Server returned HTTP $statusCode instead of 206; restarting ${record.filename}',
-        );
-        existingBytes = 0;
-      }
-
-      final stream = resolved.data?.stream;
-      if (stream == null) {
-        throw Exception('Empty response stream for ${record.filename}');
-      }
-
-      final sink = tempFile.openWrite(
-        mode: appendMode ? FileMode.append : FileMode.write,
-      );
-
+      final existingBytes = await tempFile.exists()
+          ? await tempFile.length()
+          : 0;
       var downloaded = existingBytes;
-      var windowBytes = 0;
-      var lastSample = DateTime.now();
-      var lastDbWrite = DateTime.now();
-      final total = record.totalBytes > 0
-          ? record.totalBytes
-          : _parseTotalFromHeaders(resolved.headers, existingBytes);
+      var attempt = 0;
+      var total = record.totalBytes;
 
-      try {
-        await for (final chunk in stream) {
+      while (!cancelToken.isCancelled) {
+        try {
+          final resolved = await _resolveRedirectSafe(
+            Uri.parse(record.downloadUrl),
+            rangeStart: downloaded > 0 ? downloaded : null,
+            cancelToken: cancelToken,
+          );
+
+          final statusCode = resolved.statusCode ?? 0;
+          // Only append if the server explicitly honoured our HTTP Range request (206).
+          final appendMode = downloaded > 0 && statusCode == 206;
+          if (downloaded > 0 && !appendMode) {
+            AppLogger.instance.warning(
+              'Download',
+              'Server returned HTTP $statusCode instead of 206; restarting ${record.filename}',
+            );
+            downloaded = 0;
+          }
+
+          final stream = resolved.data?.stream;
+          if (stream == null) {
+            throw Exception('Empty response stream for ${record.filename}');
+          }
+
+          final responseContentLength = int.tryParse(
+            resolved.headers.value('content-length') ?? '',
+          );
+          final expectedTotal = total > 0
+              ? total
+              : _parseTotalFromHeaders(resolved.headers, downloaded);
+          total = expectedTotal;
+
+          final sink = tempFile.openWrite(
+            mode: appendMode ? FileMode.append : FileMode.write,
+          );
+          var windowBytes = 0;
+          var lastSample = DateTime.now();
+          var lastDbWrite = DateTime.now();
+          var streamBytes = 0;
+
+          try {
+            await for (final chunk in stream) {
+              if (cancelToken.isCancelled) break;
+              sink.add(chunk);
+              downloaded += chunk.length;
+              streamBytes += chunk.length;
+              windowBytes += chunk.length;
+
+              final now = DateTime.now();
+              final elapsedMs = now.difference(lastSample).inMilliseconds;
+              if (elapsedMs >= 500) {
+                final bps = windowBytes / (elapsedMs / 1000.0);
+                stats[downloadId] = ActiveTransferStats(
+                  downloadId: downloadId,
+                  bytesPerSecond: bps,
+                  downloadedBytes: downloaded,
+                  totalBytes: total,
+                );
+                statsTick.value++;
+                windowBytes = 0;
+                lastSample = now;
+
+                final pct = total > 0
+                    ? ((downloaded / total) * 100).round()
+                    : 0;
+                await _notifyAndroidService(
+                  active: true,
+                  title: 'Downloading ${record.modelName}',
+                  subtitle: '$pct% · ${record.filename}',
+                  progress: pct,
+                );
+              }
+
+              if (now.difference(lastDbWrite).inMilliseconds >= 1000) {
+                await (_db.update(
+                  _db.downloads,
+                )..where((d) => d.id.equals(downloadId))).write(
+                  DownloadsCompanion(
+                    downloadedBytes: Value(downloaded),
+                    totalBytes: Value(total),
+                    updatedAt: Value(now),
+                  ),
+                );
+                lastDbWrite = now;
+              }
+            }
+            await sink.flush();
+          } finally {
+            await sink.close();
+          }
+
           if (cancelToken.isCancelled) break;
-          sink.add(chunk);
-          downloaded += chunk.length;
-          windowBytes += chunk.length;
 
-          final now = DateTime.now();
-          final elapsedMs = now.difference(lastSample).inMilliseconds;
-          if (elapsedMs >= 500) {
-            final bps = windowBytes / (elapsedMs / 1000.0);
-            stats[downloadId] = ActiveTransferStats(
-              downloadId: downloadId,
-              bytesPerSecond: bps,
-              downloadedBytes: downloaded,
-              totalBytes: total,
-            );
-            statsTick.value++;
-            windowBytes = 0;
-            lastSample = now;
-
-            final pct = total > 0 ? ((downloaded / total) * 100).round() : 0;
-            await _notifyAndroidService(
-              active: true,
-              title: 'Downloading ${record.modelName}',
-              subtitle: '$pct% · ${record.filename}',
-              progress: pct,
+          // Reject incomplete streams when server advertised Content-Length.
+          if (responseContentLength != null &&
+              responseContentLength > 0 &&
+              streamBytes < responseContentLength) {
+            throw DioException(
+              requestOptions: resolved.requestOptions,
+              type: DioExceptionType.receiveTimeout,
+              message:
+                  'Incomplete stream ($streamBytes of $responseContentLength bytes).',
             );
           }
-
-          if (now.difference(lastDbWrite).inMilliseconds >= 1000) {
-            await (_db.update(
-              _db.downloads,
-            )..where((d) => d.id.equals(downloadId))).write(
-              DownloadsCompanion(
-                downloadedBytes: Value(downloaded),
-                totalBytes: Value(total),
-                updatedAt: Value(now),
-              ),
-            );
-            lastDbWrite = now;
-          }
+          break;
+        } on DioException catch (e) {
+          if (CancelToken.isCancel(e)) rethrow;
+          if (!_isRetryableDioError(e) || attempt >= _maxRetries) rethrow;
+          attempt++;
+          final delayMs = 1000 * (1 << (attempt - 1)); // 1s, 2s, 4s...
+          AppLogger.instance.warning(
+            'Download',
+            'Retrying ${record.filename} (attempt $attempt/$_maxRetries) in ${delayMs}ms',
+          );
+          await Future<void>.delayed(Duration(milliseconds: delayMs));
         }
-        await sink.flush();
-      } finally {
-        await sink.close();
       }
 
       if (cancelToken.isCancelled) {
@@ -329,14 +392,27 @@ class ModelDownloadManager {
     )..where((d) => d.status.isIn(const ['completed', 'cancelled']))).go();
   }
 
+  bool _isRetryableDioError(DioException e) {
+    final code = e.response?.statusCode;
+    if (code != null) {
+      return code == 429 || (code >= 500 && code < 600);
+    }
+    return e.type == DioExceptionType.connectionTimeout ||
+        e.type == DioExceptionType.sendTimeout ||
+        e.type == DioExceptionType.receiveTimeout ||
+        e.type == DioExceptionType.connectionError;
+  }
+
   Future<void> _startNextQueued() async {
-    final next =
+    final availableSlots = _maxConcurrentDownloads - _cancelTokens.length;
+    if (availableSlots <= 0) return;
+    final queued =
         await (_db.select(_db.downloads)
               ..where((d) => d.status.equals('queued'))
               ..orderBy([(d) => OrderingTerm.asc(d.createdAt)])
-              ..limit(1))
-            .getSingleOrNull();
-    if (next != null) {
+              ..limit(availableSlots))
+            .get();
+    for (final next in queued) {
       unawaited(startOrResume(next.id));
     }
   }

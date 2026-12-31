@@ -33,7 +33,11 @@ class AppLogger {
 
   static const int _maxEntries = 300;
   static final RegExp _tokenPattern = RegExp(
-    r'(hf_[A-Za-z0-9]{10,}|Bearer\s+[A-Za-z0-9\-._~+/]+=*)',
+    r'(hf_[A-Za-z0-9]{10,}|Bearer\s+[A-Za-z0-9\-._~+/]+=*|Authorization\s*:\s*[^\r\n,;]+)',
+    caseSensitive: false,
+  );
+  static final RegExp _privatePathPattern = RegExp(
+    r'(/data/user/\d+/[^/\s]+/[^\s]+|[A-Za-z]:\\Users\\[^\\\s]+\\[^\s]+)',
     caseSensitive: false,
   );
 
@@ -43,7 +47,9 @@ class AppLogger {
   List<LogEntry> get entries => List.unmodifiable(_entries);
 
   String sanitize(String input) {
-    return input.replaceAll(_tokenPattern, '[REDACTED]');
+    return input
+        .replaceAll(_tokenPattern, '[REDACTED]')
+        .replaceAll(_privatePathPattern, '[LOCAL_PATH]');
   }
 
   void log(LogLevel level, String tag, String message) {

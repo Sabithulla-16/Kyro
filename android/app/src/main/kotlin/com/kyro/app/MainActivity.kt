@@ -1,4 +1,4 @@
-package com.localmind.localmind
+package com.kyro.app
 
 import android.app.ActivityManager
 import android.content.Context

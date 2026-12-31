@@ -1,4 +1,4 @@
-package com.localmind.localmind
+package com.kyro.app
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -83,7 +83,7 @@ class DownloadForegroundService : Service() {
     }
 
     companion object {
-        const val CHANNEL_ID = "localmind_downloads"
+        const val CHANNEL_ID = "kyro_downloads"
         const val NOTIFICATION_ID = 4201
         const val EXTRA_ACTIVE = "active"
         const val EXTRA_TITLE = "title"

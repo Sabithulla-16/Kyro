@@ -1,0 +1,43 @@
+name: Kyro CI
+
+on:
+  push:
+    branches: [main, kyro-main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  flutter:
+    name: Flutter format, analyze & test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.41.2'
+          channel: stable
+          cache: true
+
+      - name: Get dependencies
+        run: flutter pub get
+
+      - name: Check Dart formatting
+        run: dart format --output=none --set-exit-if-changed lib test
+
+      - name: Static analysis
+        run: flutter analyze
+
+      - name: Run unit and widget tests
+        run: flutter test
+
+  native-host-tests:
+    name: Native C++ host tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compile and run native helper tests
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror native/tests/prefix_test.cpp -o /tmp/prefix_test
+          /tmp/prefix_test

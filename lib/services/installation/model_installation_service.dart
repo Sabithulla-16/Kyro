@@ -86,7 +86,13 @@ class ModelInstallationService {
       }
     }
 
-    final targetFile = File(record.finalPath);
+    // Ensure targetFile resolves strictly inside the approved model directory.
+    final approvedDir = await _storage.modelDirFor(record.modelId);
+    final safeTargetPath = _storage.resolveSafeChildPath(
+      approvedDir,
+      p.basename(record.finalPath),
+    );
+    final targetFile = File(safeTargetPath);
     if (!await targetFile.parent.exists()) {
       await targetFile.parent.create(recursive: true);
     }
@@ -103,6 +109,19 @@ class ModelInstallationService {
     final isProjector =
         record.fileType == 'mmproj' ||
         record.filename.toLowerCase().contains('mmproj');
+
+    // Treat split GGUF + projector as one logical installation: only mark the
+    // model `isInstalled = true` when every required download row for this
+    // `modelId` has completed (or is the current record being finalized).
+    final allModelDownloads = await (_db.select(
+      _db.downloads,
+    )..where((d) => d.modelId.equals(record.modelId))).get();
+    final allFilesCompleted = allModelDownloads.every(
+      (d) =>
+          d.id == record.id ||
+          d.status == 'completed' ||
+          d.status == 'cancelled',
+    );
 
     await _db.transaction(() async {
       final existingModel = await (_db.select(
@@ -127,10 +146,12 @@ class ModelInstallationService {
                 fileSize: Value(size),
                 hasVisionProjector: Value(isProjector),
                 installedAt: Value(DateTime.now()),
-                isInstalled: const Value(true),
+                isInstalled: Value(allFilesCompleted && !isProjector),
               ),
             );
       } else {
+        final hasPrimaryPath =
+            !isProjector || existingModel.localModelPath.isNotEmpty;
         final newSize = existingModel.fileSize + size;
         await (_db.update(
           _db.models,
@@ -145,7 +166,7 @@ class ModelInstallationService {
             hasVisionProjector: Value(
               existingModel.hasVisionProjector || isProjector,
             ),
-            isInstalled: const Value(true),
+            isInstalled: Value(allFilesCompleted && hasPrimaryPath),
             installedAt: Value(existingModel.installedAt ?? DateTime.now()),
           ),
         );

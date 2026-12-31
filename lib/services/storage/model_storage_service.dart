@@ -53,6 +53,35 @@ class ModelStorageService {
     return dir;
   }
 
+  /// Safely resolves [childName] strictly within [root], rejecting path
+  /// traversal (`..`), absolute paths, or separator injection.
+  String resolveSafeChildPath(Directory root, String childName) {
+    final cleanName = p.basename(childName).trim();
+    if (cleanName.isEmpty ||
+        cleanName == '.' ||
+        cleanName == '..' ||
+        childName.contains('\u0000') ||
+        childName.contains('..') ||
+        childName.contains('/') ||
+        childName.contains('\\')) {
+      throw ArgumentError.value(
+        childName,
+        'childName',
+        'Invalid or unsafe filename',
+      );
+    }
+    final rootCanonical = p.normalize(root.absolute.path);
+    final candidate = p.normalize(p.join(rootCanonical, cleanName));
+    if (!p.isWithin(rootCanonical, candidate)) {
+      throw ArgumentError.value(
+        childName,
+        'childName',
+        'Resolved path escapes approved storage directory',
+      );
+    }
+    return candidate;
+  }
+
   Future<Directory> modelDirFor(String modelId) async {
     final base = await modelsDir;
     final safeId = modelId.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');

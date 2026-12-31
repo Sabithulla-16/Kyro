@@ -44,7 +44,7 @@ app.*.map.json
 /android/app/profile
 /android/app/release
 
-# LocalMind: never commit model files, tokens, or signing keys
+# Kyro: never commit model files, tokens, or signing keys
 *.gguf
 *.ggml
 *.safetensors
@@ -56,7 +56,6 @@ key.properties
 .env
 *.token
 native/llama.cpp/
-docs/
 design/
 .idea/
 *.iml

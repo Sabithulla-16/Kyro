@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -16,8 +17,8 @@
 
 #if defined(__ANDROID__)
 #include <android/log.h>
-#define LM_LOGI(...) __android_log_print(ANDROID_LOG_INFO, "LocalMindNative", __VA_ARGS__)
-#define LM_LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "LocalMindNative", __VA_ARGS__)
+#define LM_LOGI(...) __android_log_print(ANDROID_LOG_INFO, "KyroNative", __VA_ARGS__)
+#define LM_LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "KyroNative", __VA_ARGS__)
 #else
 #define LM_LOGI(...) ((void)0)
 #define LM_LOGE(...) ((void)0)
@@ -433,6 +434,12 @@ LM_EXPORT int32_t lm_generate(
         const llama_vocab* vocab = llama_model_get_vocab(model);
         llama_memory_t mem = llama_get_memory(ctx);
 
+        if (prompt_copy.size() > static_cast<size_t>(std::numeric_limits<int32_t>::max() - 16)) {
+            set_error("Prompt is too large to tokenize.");
+            g_state.generating.store(false);
+            callback(nullptr, 0, 1);
+            return;
+        }
         const int32_t max_prompt_tokens = static_cast<int32_t>(prompt_copy.size()) + 16;
         std::vector<llama_token> prompt_tokens(static_cast<size_t>(max_prompt_tokens));
         int32_t n_prompt = llama_tokenize(
@@ -718,8 +725,12 @@ LM_EXPORT int32_t lm_count_tokens(const char* text, int32_t add_special) {
         return -1;
     }
     const llama_vocab* vocab = llama_model_get_vocab(g_state.model);
-    const int32_t len = static_cast<int32_t>(std::strlen(text));
-    if (len == 0) return 0;
+    const size_t raw_len = std::strlen(text);
+    if (raw_len == 0) return 0;
+    if (raw_len > static_cast<size_t>(std::numeric_limits<int32_t>::max())) {
+        return -2;
+    }
+    const int32_t len = static_cast<int32_t>(raw_len);
     // Negative return from llama_tokenize with buffer=nullptr gives -needed_tokens.
     int32_t n = llama_tokenize(vocab, text, len, nullptr, 0, add_special != 0, true);
     return n < 0 ? -n : n;

@@ -6,7 +6,7 @@ plugins {
 }
 
 android {
-    namespace = "com.localmind.localmind"
+    namespace = "com.kyro.app"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = "28.2.13676358"
 
@@ -20,7 +20,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.localmind.localmind"
+        applicationId = "com.kyro.app"
         minSdk = 26
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode

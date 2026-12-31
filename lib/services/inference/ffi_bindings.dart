@@ -188,11 +188,14 @@ class LocalMindLlamaBindings {
   final LmStrDart lastError;
 
   static LocalMindLlamaBindings? tryOpen() {
-    try {
-      final lib = ffi.DynamicLibrary.open('liblocalmind_llama.so');
-      return LocalMindLlamaBindings._(lib);
-    } catch (_) {
-      return null;
+    for (final name in const ['libkyro_llama.so', 'liblocalmind_llama.so']) {
+      try {
+        final lib = ffi.DynamicLibrary.open(name);
+        return LocalMindLlamaBindings._(lib);
+      } catch (_) {
+        // Try next candidate library name.
+      }
     }
+    return null;
   }
 }

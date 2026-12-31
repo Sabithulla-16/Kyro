@@ -31,7 +31,7 @@ class HfDiscoveryService {
               validateStatus: (s) => s != null && s < 500,
               headers: const {
                 'Accept': 'application/json',
-                'User-Agent': 'LocalMind-Android/1.0',
+                'User-Agent': 'Kyro-Android/1.0',
               },
             ),
           );
@@ -40,6 +40,17 @@ class HfDiscoveryService {
   final Dio _dio;
   static const String _baseHost = 'huggingface.co';
   static const String _apiBase = 'https://huggingface.co/api';
+  static const Duration _cacheTtl = Duration(minutes: 5);
+
+  final Map<String, ({DateTime cachedAt, HfSearchPage value})> _searchCache =
+      {};
+  final Map<String, ({DateTime cachedAt, HfModelDetails value})> _detailsCache =
+      {};
+
+  void clearCache() {
+    _searchCache.clear();
+    _detailsCache.clear();
+  }
 
   Future<Map<String, String>> _authHeadersFor(Uri uri) async {
     if (uri.host.toLowerCase() != _baseHost) return const {};
@@ -83,8 +94,12 @@ class HfDiscoveryService {
       }
 
       if (code == 429) {
+        final retryAfter = resp.headers.value('retry-after');
+        final waitHint = (retryAfter != null && retryAfter.isNotEmpty)
+            ? ' Retry after ${retryAfter}s.'
+            : ' Please wait a moment and retry.';
         throw HfApiException(
-          'Hugging Face rate limit reached. Please wait a moment and retry.',
+          'Hugging Face rate limit reached.$waitHint',
           statusCode: 429,
           isRateLimited: true,
         );
@@ -130,7 +145,17 @@ class HfDiscoveryService {
     String sort = 'downloads',
     int limit = 25,
     String? nextUrl,
+    bool forceRefresh = false,
   }) async {
+    final cacheKey =
+        '${query.trim()}|${kind?.name}|$sort|$limit|${nextUrl ?? ''}';
+    if (!forceRefresh) {
+      final hit = _searchCache[cacheKey];
+      if (hit != null && DateTime.now().difference(hit.cachedAt) < _cacheTtl) {
+        return hit.value;
+      }
+    }
+
     final Response<dynamic> resp;
     if (nextUrl != null && nextUrl.isNotEmpty) {
       resp = await _getSafe(nextUrl);
@@ -169,16 +194,28 @@ class HfDiscoveryService {
     }
 
     final next = _parseNextLink(resp.headers.value('link'));
+    final page = HfSearchPage(items: items, nextUrl: next);
+    _searchCache[cacheKey] = (cachedAt: DateTime.now(), value: page);
     AppLogger.instance.info(
       'HF',
       'Fetched ${items.length} GGUF repos (hasMore=${next != null})',
     );
-    return HfSearchPage(items: items, nextUrl: next);
+    return page;
   }
 
   /// Fetches full repository metadata, pins the exact commit revision SHA, and
   /// lists the file tree recursively to discover GGUF shards and mmproj files.
-  Future<HfModelDetails> fetchModelDetails(String repoId) async {
+  Future<HfModelDetails> fetchModelDetails(
+    String repoId, {
+    bool forceRefresh = false,
+  }) async {
+    if (!forceRefresh) {
+      final hit = _detailsCache[repoId];
+      if (hit != null && DateTime.now().difference(hit.cachedAt) < _cacheTtl) {
+        return hit.value;
+      }
+    }
+
     final metaResp = await _getSafe('$_apiBase/models/$repoId');
     final meta = metaResp.data;
     if (meta is! Map<String, dynamic>) {
@@ -206,7 +243,7 @@ class HfDiscoveryService {
     final files = await _listTreeRecursive(repoId, revision);
     final grouped = GgufParser.buildVariants(files);
 
-    return HfModelDetails(
+    final details = HfModelDetails(
       summary: summary,
       revision: revision,
       description: description,
@@ -215,6 +252,8 @@ class HfDiscoveryService {
       variants: grouped.variants,
       projectors: grouped.projectors,
     );
+    _detailsCache[repoId] = (cachedAt: DateTime.now(), value: details);
+    return details;
   }
 
   Future<List<HfRepoFile>> _listTreeRecursive(

@@ -174,41 +174,74 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase([QueryExecutor? executor]) : super(executor ?? _openConnection());
 
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
     onCreate: (m) async {
       await m.createAll();
+      await _createIndexes();
       await into(
         inferenceSettings,
       ).insertOnConflictUpdate(InferenceSettingsCompanion.insert(id: 'global'));
     },
     onUpgrade: (m, from, to) async {
-      // Explicit step-by-step migrations will be added as schemaVersion grows.
+      if (from < 2) {
+        await _createIndexes();
+      }
     },
     beforeOpen: (details) async {
       await customStatement('PRAGMA foreign_keys = ON');
     },
   );
 
+  Future<void> _createIndexes() async {
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_models_repo ON models (repository_id)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_model_files_model ON model_files (model_id)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_messages_conv_created ON messages (conversation_id, created_at)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_attachments_msg ON attachments (message_id)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_downloads_status ON downloads (status)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_downloads_model ON downloads (model_id)',
+    );
+  }
+
   // ---- Startup recovery ----
   Future<void> recoverOnStartup() async {
-    // Mark any models left as loaded after a crash as unloaded.
-    await update(models).write(const ModelsCompanion(isLoaded: Value(false)));
-    // Mark any in-flight downloads as paused so user can resume safely.
-    await (update(downloads)..where(
-          (d) =>
-              d.status.isIn(const ['downloading', 'verifying', 'installing']),
-        ))
-        .write(
-          DownloadsCompanion(
-            status: const Value('paused'),
-            updatedAt: Value(DateTime.now()),
-          ),
-        );
-    // Remove any leftover cancelled download entries.
-    await (delete(downloads)..where((d) => d.status.equals('cancelled'))).go();
+    await transaction(() async {
+      // Mark any models left as loaded after a crash as unloaded.
+      await update(models).write(const ModelsCompanion(isLoaded: Value(false)));
+      // Mark any in-flight downloads as paused so user can resume safely.
+      await (update(downloads)..where(
+            (d) =>
+                d.status.isIn(const ['downloading', 'verifying', 'installing']),
+          ))
+          .write(
+            DownloadsCompanion(
+              status: const Value('paused'),
+              updatedAt: Value(DateTime.now()),
+            ),
+          );
+      // Remove any leftover cancelled download entries.
+      await (delete(
+        downloads,
+      )..where((d) => d.status.equals('cancelled'))).go();
+      // Never treat a row with an empty primary model path as installed.
+      await (update(models)..where(
+            (m) => m.isInstalled.equals(true) & m.localModelPath.equals(''),
+          ))
+          .write(const ModelsCompanion(isInstalled: Value(false)));
+    });
   }
 
   // ---- App Settings ----
