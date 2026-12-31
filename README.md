@@ -65,20 +65,47 @@ Grab the latest Android APK directly from GitHub Releases:
 
 ## Architecture
 
-Kyro follows a clean, layered architecture with strict separation between UI, state, services, persistence, and native inference:
+Kyro follows a layered architecture with strict separation between UI, state, services, persistence, and native inference:
 
-```text
-Flutter UI (Warm Titanium, Riverpod, GoRouter)
-  └── Core Providers & DI (lib/core/providers/)
-        ├── Discovery Service       (Hugging Face Hub API, TTL cache, GGUF parser)
-        ├── Compatibility Service   (Unified RAM & KV cache fit engine)
-        ├── Download Manager        (Queue scheduler, HTTP Range/416, retries, FGS)
-        ├── Installation Service    (Manifests, SHA-256, staging/backup, split GGUF)
-        ├── Storage Service         (App-private dirs, path guard, secure tokens)
-        ├── Persistence             (Drift SQLite, schema v3, 9 tables + 7 indexes)
-        └── Inference Service       (Dart FFI, NativeCallable.listener, UTF-8 buffer)
-              └── libkyro_llama.so  (C++17, llama.cpp + libmtmd, arm64-v8a CPU)
+```mermaid
+flowchart TD
+    UI["Flutter UI (Warm Titanium, Riverpod, GoRouter)"]
+    DI["Core Providers & DI (lib/core/providers)"]
+
+    UI --> DI
+
+    DI --> DISC["Discovery Service\n(Hugging Face API, TTL Cache, GGUF Parser)"]
+    DI --> COMP["Compatibility Service\n(Unified RAM & KV Cache Fit Engine)"]
+    DI --> DL["Download Manager\n(Queue Scheduler, HTTP Range/416, Retries, FGS)"]
+    DI --> INST["Installation Service\n(Manifests, SHA-256, Staging/Backup, Split GGUF)"]
+    DI --> STOR["Storage Service\n(App-Private Dirs, Path Guard, Secure Tokens)"]
+    DI --> DB["Drift SQLite (schema v3)\n9 Tables + 7 Indexes"]
+    DI --> INF["Inference Service\n(Dart FFI, NativeCallable.listener, UTF-8 Buffer)"]
+
+    INF --> NATIVE["libkyro_llama.so\n(C++17, llama.cpp + libmtmd, arm64-v8a CPU)"]
 ```
+
+---
+
+## Workflow (Start to End)
+
+```mermaid
+flowchart TD
+    A["1. Discover Models\nBrowse & search GGUF repos on Hugging Face"] --> B["2. Check Compatibility\nEstimate RAM from weights, KV cache & context"]
+    B --> C["3. Download & Resume\nPinned revision, HTTP 206/416, retries, FGS alert"]
+    C --> D["4. Verify & Install\nGGUF header, SHA-256, manifest check, safe staging"]
+    D --> E["5. Load Model\nUnload previous, check live RAM, init llama.cpp (+ libmtmd)"]
+    E --> F["6. Offline Chat & Vision\nKV prefix reuse, streaming UTF-8, Markdown & LaTeX"]
+    F --> G["7. Persist & Manage\nSave chats/attachments locally, auto-update storage & logs"]
+```
+
+1. **Discover Models** — Queries Hugging Face Hub live with the `gguf` filter, groups split shards, pairs compatible `mmproj` vision projectors conservatively, and caches metadata locally.
+2. **Check Compatibility** — Evaluates each model and quantization against your device RAM and configured context length (`deviceFit` when browsing, `canLoadNow` before loading).
+3. **Download & Resume** — Checks free storage (`+128 MB` margin), queues files through a concurrency-limited scheduler, pins the commit revision, validates `Content-Range`, and retries transient failures with backoff.
+4. **Verify & Install** — Validates every required shard against the persisted installation manifest, verifies the `GGUF` magic header and SHA-256 checksum, stages safely without destroying valid installs, and updates SQLite atomically.
+5. **Load Model** — Unloads any previous model, re-reads live Android memory, loads weights (and optional `mmproj` projector) in a background isolate, and fetches the current date for the system prompt.
+6. **Offline Chat & Vision** — Runs entirely on-device with zero internet. Applies the model's own GGUF chat template, reuses KV cache prefixes across turns, streams tokens safely to Dart, and renders Markdown, code blocks, and LaTeX math.
+7. **Persist & Manage** — Stores conversations and copied image attachments in app-private storage, automatically recalculates storage breakdowns, updates live generation metrics, and runs idempotent recovery on startup.
 
 ---
 
