@@ -239,6 +239,7 @@ class _ImageUnderstandingScreenState
         .generateStream(
           GenerationRequest(
             messages: [(role: 'user', content: question)],
+            conversationId: convId,
             systemPrompt: systemPrompt,
             imagePath: persisted.path,
             contextLength: settings.contextLength,

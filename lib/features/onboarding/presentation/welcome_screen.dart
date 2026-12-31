@@ -44,21 +44,19 @@ class WelcomeScreen extends StatelessWidget {
                 ),
                 const SizedBox(height: AppSpacing.lg),
 
-                // Hero microchip artwork saved from Stitch
+                // Kyro brand hero logo
                 Center(
-                  child: ClipRRect(
-                    borderRadius: AppRadii.cardLgBorder,
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 320),
-                      child: AspectRatio(
-                        aspectRatio: 1.25,
-                        child: Image.asset(
-                          'assets/images/processor_hero.png',
-                          fit: BoxFit.cover,
-                          semanticLabel: 'Brushed dark titanium AI processor',
-                        ),
+                  child: Container(
+                    width: 148,
+                    height: 148,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(32),
+                      border: Border.all(
+                        color: p.primary.withValues(alpha: 0.3),
                       ),
                     ),
+                    clipBehavior: Clip.antiAlias,
+                    child: const KyroLogo(size: 148),
                   ),
                 ),
                 const SizedBox(height: AppSpacing.xl),

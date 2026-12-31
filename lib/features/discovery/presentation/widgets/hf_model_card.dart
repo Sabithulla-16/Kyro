@@ -30,15 +30,14 @@ class HfModelCard extends StatelessWidget {
   (String, StatusTone)? _deviceSuitability() {
     final b = GgufParser.parseParamBillions(model.parameterCount);
     final device = deviceInfo;
-    if (b == null || device == null || device.totalRamBytes <= 0) return null;
+    if (b == null || device == null) return null;
 
-    // Approximate Q4_K_M file size from parameter count (~0.62 GB per 1B params).
-    final approxModelBytes = (b * 0.62 * 1024 * 1024 * 1024).round();
     const compat = ModelCompatibilityService();
     final est = compat.evaluate(
       device: device,
-      modelBytes: approxModelBytes,
+      paramBillions: b,
       isVision: model.modelType == ModelKind.vision,
+      mode: CompatibilityMode.deviceFit,
     );
     final tone = switch (est.level) {
       CompatibilityLevel.recommended ||
@@ -46,6 +45,7 @@ class HfModelCard extends StatelessWidget {
       CompatibilityLevel.tight => StatusTone.warning,
       CompatibilityLevel.tooLarge ||
       CompatibilityLevel.unsupported => StatusTone.error,
+      CompatibilityLevel.unknown => StatusTone.neutral,
     };
     return (est.badgeLabel, tone);
   }

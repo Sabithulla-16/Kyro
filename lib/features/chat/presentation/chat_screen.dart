@@ -272,6 +272,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       messages: [
         for (final r in historyRows) (role: r.role, content: r.content),
       ],
+      conversationId: convId,
       systemPrompt: systemPrompt,
       imagePath: includeVision ? resolvedImagePath : null,
       contextLength: settings.contextLength,

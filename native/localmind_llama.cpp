@@ -4,6 +4,7 @@
 #include "mtmd.h"
 #include "mtmd-helper.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
@@ -24,6 +25,8 @@
 
 namespace {
 
+constexpr int32_t kDefaultBatchSize = 512;
+
 struct RuntimeState {
     std::mutex mutex;
     bool initialized = false;
@@ -32,7 +35,14 @@ struct RuntimeState {
     mtmd_context* mtmd = nullptr;
     bool has_vision = false;
     int32_t n_ctx = 4096;
+    int32_t n_batch = kDefaultBatchSize;
     int32_t n_threads = 4;
+
+    // KV cache tracking (accessed while worker is joined / under state mutex,
+    // or exclusively by the single active worker thread).
+    std::vector<llama_token> cached_tokens;
+    int32_t cached_n_ctx = 0;
+    bool cache_valid = false;
 
     std::atomic<bool> generating{false};
     std::atomic<bool> cancel_requested{false};
@@ -61,8 +71,19 @@ void join_worker_locked() {
     g_state.cancel_requested.store(false);
 }
 
+void clear_cache_locked() {
+    if (g_state.ctx != nullptr) {
+        llama_memory_clear(llama_get_memory(g_state.ctx), true);
+    }
+    g_state.cached_tokens.clear();
+    g_state.cache_valid = false;
+}
+
 void unload_locked() {
     join_worker_locked();
+    g_state.cached_tokens.clear();
+    g_state.cached_n_ctx = 0;
+    g_state.cache_valid = false;
     if (g_state.mtmd != nullptr) {
         mtmd_free(g_state.mtmd);
         g_state.mtmd = nullptr;
@@ -78,10 +99,40 @@ void unload_locked() {
     g_state.has_vision = false;
 }
 
-void run_sampling_loop(
+/// Computes how many prefix tokens can be safely reused from the KV cache.
+/// Always leaves at least the final prompt token to be re-evaluated so logits
+/// for the first sampled token are fresh.
+int32_t compute_reuse_prefix_len(
+    const std::vector<llama_token>& cached,
+    const std::vector<llama_token>& prompt,
+    bool cache_valid,
+    int32_t cached_n_ctx,
+    int32_t current_n_ctx) {
+    if (!cache_valid || cached_n_ctx != current_n_ctx || cached.empty() || prompt.size() <= 1) {
+        return 0;
+    }
+    const size_t max_lcp = std::min(cached.size(), prompt.size());
+    size_t lcp = 0;
+    while (lcp < max_lcp && cached[lcp] == prompt[lcp]) {
+        ++lcp;
+    }
+    const size_t max_reusable = prompt.size() - 1;
+    return static_cast<int32_t>(std::min(lcp, max_reusable));
+}
+
+struct SamplingResult {
+    bool decode_ok = true;
+    std::vector<llama_token> decoded_tokens;
+    int32_t generated = 0;
+    int64_t ttft_ms = 0;
+    int64_t total_ms = 0;
+};
+
+SamplingResult run_sampling_loop(
     llama_model* model,
     llama_context* ctx,
     int32_t n_prompt,
+    int32_t reused_tokens,
     int32_t limit,
     float temperature,
     float top_p,
@@ -89,23 +140,34 @@ void run_sampling_loop(
     float repeat_penalty,
     std::chrono::steady_clock::time_point start,
     lm_token_callback callback) {
+    SamplingResult result;
     const llama_vocab* vocab = llama_model_get_vocab(model);
     llama_sampler* smpl = llama_sampler_chain_init(llama_sampler_chain_default_params());
     llama_sampler_chain_add(
         smpl,
         llama_sampler_init_penalties(llama_vocab_n_tokens(vocab), 64, repeat_penalty, 0.0f, 0.0f));
-    llama_sampler_chain_add(smpl, llama_sampler_init_top_k(top_k > 0 ? top_k : 40));
-    llama_sampler_chain_add(smpl, llama_sampler_init_top_p(top_p, 1));
-    llama_sampler_chain_add(smpl, llama_sampler_init_temp(temperature));
-    llama_sampler_chain_add(smpl, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
+    if (temperature <= 0.0f) {
+        llama_sampler_chain_add(smpl, llama_sampler_init_greedy());
+    } else {
+        llama_sampler_chain_add(smpl, llama_sampler_init_top_k(top_k > 0 ? top_k : 40));
+        llama_sampler_chain_add(smpl, llama_sampler_init_top_p(top_p, 1));
+        llama_sampler_chain_add(smpl, llama_sampler_init_temp(temperature));
+        llama_sampler_chain_add(smpl, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
+    }
 
     int32_t generated = 0;
+    int64_t ttft_ms = 0;
     char piece_buf[256];
 
     while (generated < limit && !g_state.cancel_requested.load()) {
         llama_token token = llama_sampler_sample(smpl, ctx, -1);
         if (llama_vocab_is_eog(vocab, token)) {
             break;
+        }
+
+        if (generated == 0) {
+            const auto first_now = std::chrono::steady_clock::now();
+            ttft_ms = std::chrono::duration_cast<std::chrono::milliseconds>(first_now - start).count();
         }
 
         int32_t len = llama_token_to_piece(vocab, token, piece_buf, sizeof(piece_buf), 0, false);
@@ -122,9 +184,11 @@ void run_sampling_loop(
         generated++;
         llama_batch batch = llama_batch_get_one(&token, 1);
         if (llama_decode(ctx, batch) != 0) {
+            result.decode_ok = false;
             set_error("Inference stopped due to context limit or decode error.");
             break;
         }
+        result.decoded_tokens.push_back(token);
     }
 
     llama_sampler_free(smpl);
@@ -132,24 +196,34 @@ void run_sampling_loop(
     const auto end = std::chrono::steady_clock::now();
     const int64_t elapsed_ms =
         std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count();
+    result.generated = generated;
+    result.ttft_ms = ttft_ms;
+    result.total_ms = elapsed_ms;
+
+    const double tps =
+        elapsed_ms > 0 ? (generated * 1000.0) / static_cast<double>(elapsed_ms) : 0.0;
 
     {
         std::lock_guard<std::mutex> mlock(g_state.metrics_mutex);
         g_state.last_metrics.generated_tokens = generated;
         g_state.last_metrics.prompt_tokens = n_prompt;
+        g_state.last_metrics.reused_tokens = reused_tokens;
+        g_state.last_metrics.ttft_ms = ttft_ms;
         g_state.last_metrics.context_used = n_prompt + generated;
         g_state.last_metrics.context_total = g_state.n_ctx;
         g_state.last_metrics.generation_duration_ms = elapsed_ms;
-        g_state.last_metrics.tokens_per_second =
-            elapsed_ms > 0 ? (generated * 1000.0) / static_cast<double>(elapsed_ms) : 0.0;
+        g_state.last_metrics.tokens_per_second = tps;
     }
 
-    LM_LOGI("Generation finished: %d tokens in %lld ms (%.1f tok/s)",
-            generated,
-            static_cast<long long>(elapsed_ms),
-            elapsed_ms > 0 ? (generated * 1000.0) / static_cast<double>(elapsed_ms) : 0.0);
-    g_state.generating.store(false);
-    callback(nullptr, 0, 1);
+    LM_LOGI(
+        "Generation finished: generated=%d prompt=%d reused=%d ttft=%lldms total=%lldms (%.1f tok/s)",
+        generated,
+        n_prompt,
+        reused_tokens,
+        static_cast<long long>(ttft_ms),
+        static_cast<long long>(elapsed_ms),
+        tps);
+    return result;
 }
 
 }  // namespace
@@ -208,7 +282,7 @@ LM_EXPORT int32_t lm_load_model(
 
     llama_context_params cparams = llama_context_default_params();
     cparams.n_ctx = static_cast<uint32_t>(n_ctx > 256 ? n_ctx : 2048);
-    cparams.n_batch = 512;
+    cparams.n_batch = static_cast<uint32_t>(kDefaultBatchSize);
     cparams.n_threads = n_threads > 0 ? n_threads : 4;
     cparams.n_threads_batch = cparams.n_threads;
 
@@ -248,8 +322,15 @@ LM_EXPORT int32_t lm_load_model(
     g_state.ctx = ctx;
     g_state.mtmd = mtmd;
     g_state.n_ctx = static_cast<int32_t>(llama_n_ctx(ctx));
+    g_state.n_batch = static_cast<int32_t>(llama_n_batch(ctx));
+    if (g_state.n_batch <= 0) {
+        g_state.n_batch = kDefaultBatchSize;
+    }
     g_state.n_threads = cparams.n_threads;
     g_state.has_vision = has_vision;
+    g_state.cached_tokens.clear();
+    g_state.cached_n_ctx = g_state.n_ctx;
+    g_state.cache_valid = false;
     if (has_vision || mmproj_path == nullptr || mmproj_path[0] == '\0') {
         set_error("");
     }
@@ -259,6 +340,12 @@ LM_EXPORT int32_t lm_load_model(
 LM_EXPORT void lm_unload_model(void) {
     std::lock_guard<std::mutex> lock(g_state.mutex);
     unload_locked();
+}
+
+LM_EXPORT void lm_clear_cache(void) {
+    std::lock_guard<std::mutex> lock(g_state.mutex);
+    join_worker_locked();
+    clear_cache_locked();
 }
 
 LM_EXPORT int32_t lm_is_loaded(void) {
@@ -337,13 +424,14 @@ LM_EXPORT int32_t lm_generate(
     std::string prompt_copy(prompt);
     llama_model* model = g_state.model;
     llama_context* ctx = g_state.ctx;
-    int32_t limit = max_tokens > 0 ? max_tokens : 512;
+    const int32_t n_ctx = g_state.n_ctx;
+    const int32_t n_batch = g_state.n_batch > 0 ? g_state.n_batch : kDefaultBatchSize;
+    const int32_t limit = max_tokens > 0 ? max_tokens : 512;
 
     g_state.worker = std::thread([=]() {
         const auto start = std::chrono::steady_clock::now();
         const llama_vocab* vocab = llama_model_get_vocab(model);
-
-        llama_memory_clear(llama_get_memory(ctx), true);
+        llama_memory_t mem = llama_get_memory(ctx);
 
         const int32_t max_prompt_tokens = static_cast<int32_t>(prompt_copy.size()) + 16;
         std::vector<llama_token> prompt_tokens(static_cast<size_t>(max_prompt_tokens));
@@ -355,7 +443,7 @@ LM_EXPORT int32_t lm_generate(
             max_prompt_tokens,
             true,
             true);
-        if (n_prompt < 0) {
+        if (n_prompt <= 0) {
             set_error("Prompt tokenization failed.");
             g_state.generating.store(false);
             callback(nullptr, 0, 1);
@@ -363,15 +451,105 @@ LM_EXPORT int32_t lm_generate(
         }
         prompt_tokens.resize(static_cast<size_t>(n_prompt));
 
-        llama_batch batch = llama_batch_get_one(prompt_tokens.data(), n_prompt);
-        if (llama_decode(ctx, batch) != 0) {
+        int32_t prefix_len = compute_reuse_prefix_len(
+            g_state.cached_tokens,
+            prompt_tokens,
+            g_state.cache_valid,
+            g_state.cached_n_ctx,
+            n_ctx);
+
+        if (prefix_len > 0) {
+            if (static_cast<size_t>(prefix_len) < g_state.cached_tokens.size()) {
+                const bool rm_ok = llama_memory_seq_rm(mem, 0, prefix_len, -1);
+                if (!rm_ok) {
+                    LM_LOGI("llama_memory_seq_rm unsupported/failed at %d; clearing full KV cache", prefix_len);
+                    llama_memory_clear(mem, true);
+                    g_state.cached_tokens.clear();
+                    g_state.cache_valid = false;
+                    prefix_len = 0;
+                }
+            }
+        } else {
+            llama_memory_clear(mem, true);
+            g_state.cached_tokens.clear();
+            g_state.cache_valid = false;
+        }
+
+        const int32_t tokens_to_decode = n_prompt - prefix_len;
+        LM_LOGI(
+            "Prompt eval: prompt=%d reused=%d to_decode=%d n_batch=%d",
+            n_prompt,
+            prefix_len,
+            tokens_to_decode,
+            n_batch);
+
+        // Decode prompt in chunks no larger than n_batch, checking cancellation between chunks.
+        int32_t pos = prefix_len;
+        bool decode_ok = true;
+        bool cancelled = false;
+        while (pos < n_prompt) {
+            if (g_state.cancel_requested.load()) {
+                cancelled = true;
+                break;
+            }
+            const int32_t chunk = std::min(n_batch, n_prompt - pos);
+            llama_batch batch = llama_batch_get_one(prompt_tokens.data() + pos, chunk);
+            if (llama_decode(ctx, batch) != 0) {
+                decode_ok = false;
+                break;
+            }
+            pos += chunk;
+        }
+
+        if (!decode_ok) {
+            llama_memory_clear(mem, true);
+            g_state.cached_tokens.clear();
+            g_state.cache_valid = false;
             set_error("Failed to evaluate prompt tokens.");
             g_state.generating.store(false);
             callback(nullptr, 0, 1);
             return;
         }
 
-        run_sampling_loop(model, ctx, n_prompt, limit, temperature, top_p, top_k, repeat_penalty, start, callback);
+        if (cancelled) {
+            // Keep tracked tokens strictly aligned with what was actually evaluated.
+            g_state.cached_tokens.assign(prompt_tokens.begin(), prompt_tokens.begin() + pos);
+            g_state.cached_n_ctx = n_ctx;
+            g_state.cache_valid = (pos > 0);
+            g_state.generating.store(false);
+            callback(nullptr, 0, 1);
+            return;
+        }
+
+        SamplingResult sres = run_sampling_loop(
+            model,
+            ctx,
+            n_prompt,
+            prefix_len,
+            limit,
+            temperature,
+            top_p,
+            top_k,
+            repeat_penalty,
+            start,
+            callback);
+
+        if (!sres.decode_ok) {
+            llama_memory_clear(mem, true);
+            g_state.cached_tokens.clear();
+            g_state.cache_valid = false;
+        } else {
+            g_state.cached_tokens.assign(prompt_tokens.begin(), prompt_tokens.end());
+            g_state.cached_tokens.insert(
+                g_state.cached_tokens.end(),
+                sres.decoded_tokens.begin(),
+                sres.decoded_tokens.end());
+            g_state.cached_n_ctx = n_ctx;
+            g_state.cache_valid = true;
+        }
+
+        g_state.generating.store(false);
+        callback(nullptr, 0, 1);
     });
 
     return 0;
@@ -416,12 +594,15 @@ LM_EXPORT int32_t lm_generate_with_image(
     llama_model* model = g_state.model;
     llama_context* ctx = g_state.ctx;
     mtmd_context* mctx = g_state.mtmd;
-    int32_t limit = max_tokens > 0 ? max_tokens : 512;
+    const int32_t n_batch = g_state.n_batch > 0 ? g_state.n_batch : kDefaultBatchSize;
+    const int32_t limit = max_tokens > 0 ? max_tokens : 512;
 
     g_state.worker = std::thread([=]() {
         const auto start = std::chrono::steady_clock::now();
         LM_LOGI("Starting multimodal generation for image: %s", image_copy.c_str());
         llama_memory_clear(llama_get_memory(ctx), true);
+        g_state.cached_tokens.clear();
+        g_state.cache_valid = false;
 
         mtmd_helper_init_opt opt = mtmd_helper_init_opt_default();
         mtmd_helper_bitmap_wrapper bmp_wrap = mtmd_helper_bitmap_init_from_file(
@@ -463,7 +644,7 @@ LM_EXPORT int32_t lm_generate_with_image(
             chunks,
             /* n_past */ 0,
             /* seq_id */ 0,
-            /* n_batch */ 512,
+            /* n_batch */ n_batch,
             /* logits_last */ true,
             &new_n_past);
         mtmd_input_chunks_free(chunks);
@@ -481,6 +662,7 @@ LM_EXPORT int32_t lm_generate_with_image(
             model,
             ctx,
             static_cast<int32_t>(new_n_past),
+            /* reused_tokens */ 0,
             limit,
             temperature,
             top_p,
@@ -488,6 +670,13 @@ LM_EXPORT int32_t lm_generate_with_image(
             repeat_penalty,
             start,
             callback);
+
+        // Always leave KV cache invalid after image turns so the next text turn starts cleanly.
+        llama_memory_clear(llama_get_memory(ctx), true);
+        g_state.cached_tokens.clear();
+        g_state.cache_valid = false;
+        g_state.generating.store(false);
+        callback(nullptr, 0, 1);
     });
 
     return 0;

@@ -23,6 +23,8 @@ typedef struct lm_metrics {
     int32_t context_used;
     int32_t context_total;
     int64_t generation_duration_ms;
+    int32_t reused_tokens;
+    int64_t ttft_ms;
 } lm_metrics;
 
 typedef struct lm_chat_message {
@@ -50,6 +52,9 @@ LM_EXPORT int32_t lm_load_model(
 
 /// Unloads the current model and context safely (stops active generation first).
 LM_EXPORT void lm_unload_model(void);
+
+/// Clears the KV cache and tracked prefix tokens.
+LM_EXPORT void lm_clear_cache(void);
 
 /// Returns 1 if a model is currently loaded, 0 otherwise.
 LM_EXPORT int32_t lm_is_loaded(void);

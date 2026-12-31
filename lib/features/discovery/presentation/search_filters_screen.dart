@@ -10,6 +10,7 @@ import '../../../core/theme/app_icons.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/widgets/loading_skeleton.dart';
 import '../../../core/widgets/state_view.dart';
+import '../../../services/compatibility/compatibility_service.dart';
 import '../../../services/discovery/gguf_parser.dart';
 import '../../../services/discovery/hf_models.dart';
 import 'widgets/hf_model_card.dart';
@@ -67,15 +68,6 @@ class _SearchFiltersScreenState extends ConsumerState<SearchFiltersScreen> {
     );
   }
 
-  double _maxMobileParams(double totalRamGb) {
-    if (totalRamGb <= 0) return 4.0;
-    if (totalRamGb <= 4.5) return 1.8;
-    if (totalRamGb <= 6.5) return 3.5;
-    if (totalRamGb <= 8.5) return 4.5;
-    if (totalRamGb <= 12.5) return 8.5;
-    return 14.0;
-  }
-
   String _buildSearchQuery() {
     final parts = <String>[];
     final q = _controller.text.trim();
@@ -107,8 +99,7 @@ class _SearchFiltersScreenState extends ConsumerState<SearchFiltersScreen> {
 
     try {
       final device = await ref.read(deviceHardwareInfoProvider.future);
-      final totalRamGb = device.totalRamBytes / (1024 * 1024 * 1024);
-      final maxMobileB = _maxMobileParams(totalRamGb);
+      final compat = ref.read(compatibilityServiceProvider);
 
       final page = await ref
           .read(hfDiscoveryServiceProvider)
@@ -122,14 +113,27 @@ class _SearchFiltersScreenState extends ConsumerState<SearchFiltersScreen> {
 
       if (!mounted || seq != _requestSeq) return;
 
+      bool isDeviceFit(HfModelSummary m) {
+        final b = GgufParser.parseParamBillions(m.parameterCount);
+        if (b == null) return false;
+        return compat
+            .evaluate(
+              device: device,
+              paramBillions: b,
+              isVision: m.modelType == ModelKind.vision,
+              mode: CompatibilityMode.deviceFit,
+            )
+            .isRecommendedOrCompatible;
+      }
+
       final filtered = page.items
           .where((m) {
             if (_kind != null && m.modelType != _kind) return false;
             if (_paramBucket == 'all') return true;
+            if (_paramBucket == 'mobile') return isDeviceFit(m);
             final b = GgufParser.parseParamBillions(m.parameterCount);
             if (b == null) return false;
             return switch (_paramBucket) {
-              'mobile' => b <= maxMobileB,
               'lt1' => b < 1.0,
               '1to3' => b >= 1.0 && b <= 3.5,
               '3to7' => b > 3.5 && b <= 7.5,
@@ -144,8 +148,7 @@ class _SearchFiltersScreenState extends ConsumerState<SearchFiltersScreen> {
       final fitted = <HfModelSummary>[];
       final others = <HfModelSummary>[];
       for (final m in filtered) {
-        final b = GgufParser.parseParamBillions(m.parameterCount);
-        if (b != null && b <= maxMobileB) {
+        if (isDeviceFit(m)) {
           fitted.add(m);
         } else {
           others.add(m);

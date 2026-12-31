@@ -10,6 +10,7 @@ import '../../../core/widgets/kyro_logo.dart';
 import '../../../core/widgets/loading_skeleton.dart';
 import '../../../core/widgets/state_view.dart';
 import '../../../core/widgets/status_pill.dart';
+import '../../../services/compatibility/compatibility_service.dart';
 import '../../../services/discovery/gguf_parser.dart';
 import '../../../services/discovery/hf_models.dart';
 import '../../../services/storage/device_info_service.dart';
@@ -39,15 +40,6 @@ class _ExploreModelsScreenState extends ConsumerState<ExploreModelsScreen> {
     _load(refresh: true);
   }
 
-  double _maxParamsForDevice(double totalRamGb) {
-    if (totalRamGb <= 0) return 4.0;
-    if (totalRamGb <= 4.5) return 1.8;
-    if (totalRamGb <= 6.5) return 3.5;
-    if (totalRamGb <= 8.5) return 4.5;
-    if (totalRamGb <= 12.5) return 8.5;
-    return 14.0;
-  }
-
   Future<void> _load({bool refresh = false}) async {
     final seq = ++_requestSeq;
     if (refresh) {
@@ -62,8 +54,7 @@ class _ExploreModelsScreenState extends ConsumerState<ExploreModelsScreen> {
 
     try {
       final device = await ref.read(deviceHardwareInfoProvider.future);
-      final totalRamGb = device.totalRamBytes / (1024 * 1024 * 1024);
-      final maxParams = _maxParamsForDevice(totalRamGb);
+      final compat = ref.read(compatibilityServiceProvider);
 
       final page = await ref
           .read(hfDiscoveryServiceProvider)
@@ -81,11 +72,19 @@ class _ExploreModelsScreenState extends ConsumerState<ExploreModelsScreen> {
       final other = <HfModelSummary>[];
       for (final m in page.items) {
         final b = GgufParser.parseParamBillions(m.parameterCount);
-        if (b != null && b <= maxParams) {
-          fitted.add(m);
-        } else {
-          other.add(m);
+        if (b != null) {
+          final est = compat.evaluate(
+            device: device,
+            paramBillions: b,
+            isVision: m.modelType == ModelKind.vision,
+            mode: CompatibilityMode.deviceFit,
+          );
+          if (est.isRecommendedOrCompatible) {
+            fitted.add(m);
+            continue;
+          }
         }
+        other.add(m);
       }
       final ranked = fitted.isNotEmpty ? [...fitted, ...other] : page.items;
 

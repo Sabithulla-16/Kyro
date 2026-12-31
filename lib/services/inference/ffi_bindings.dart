@@ -27,6 +27,12 @@ final class LmMetricsNative extends ffi.Struct {
 
   @ffi.Int64()
   external int generationDurationMs;
+
+  @ffi.Int32()
+  external int reusedTokens;
+
+  @ffi.Int64()
+  external int ttftMs;
 }
 
 final class LmChatMessageNative extends ffi.Struct {
@@ -139,6 +145,7 @@ class LocalMindLlamaBindings {
         'lm_load_model',
       ),
       unloadModel = _lib.lookupFunction<LmVoidC, LmVoidDart>('lm_unload_model'),
+      clearCache = _lib.lookupFunction<LmVoidC, LmVoidDart>('lm_clear_cache'),
       isLoaded = _lib.lookupFunction<LmInitC, LmInitDart>('lm_is_loaded'),
       hasVision = _lib.lookupFunction<LmInitC, LmInitDart>('lm_has_vision'),
       applyChatTemplate = _lib
@@ -169,6 +176,7 @@ class LocalMindLlamaBindings {
   final LmStrDart runtimeInfo;
   final LmLoadModelDart loadModel;
   final LmVoidDart unloadModel;
+  final LmVoidDart clearCache;
   final LmInitDart isLoaded;
   final LmInitDart hasVision;
   final LmApplyTemplateDart applyChatTemplate;

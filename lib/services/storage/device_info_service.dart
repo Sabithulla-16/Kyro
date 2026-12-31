@@ -13,6 +13,7 @@ class DeviceHardwareInfo {
     required this.cpuCores,
     required this.totalRamBytes,
     required this.availableRamBytes,
+    this.lowMemoryThresholdBytes = 0,
     required this.totalStorageBytes,
     required this.availableStorageBytes,
     required this.androidVersion,
@@ -28,6 +29,7 @@ class DeviceHardwareInfo {
   final int cpuCores;
   final int totalRamBytes;
   final int availableRamBytes;
+  final int lowMemoryThresholdBytes;
   final int totalStorageBytes;
   final int availableStorageBytes;
   final String androidVersion;
@@ -67,6 +69,8 @@ class DeviceHardwareInfo {
           (map['cpuCores'] as num?)?.toInt() ?? Platform.numberOfProcessors,
       totalRamBytes: (map['totalRamBytes'] as num?)?.toInt() ?? 0,
       availableRamBytes: (map['availableRamBytes'] as num?)?.toInt() ?? 0,
+      lowMemoryThresholdBytes:
+          (map['lowMemoryThresholdBytes'] as num?)?.toInt() ?? 0,
       totalStorageBytes: (map['totalStorageBytes'] as num?)?.toInt() ?? 0,
       availableStorageBytes:
           (map['availableStorageBytes'] as num?)?.toInt() ?? 0,
@@ -86,6 +90,7 @@ class DeviceHardwareInfo {
       cpuCores: Platform.numberOfProcessors,
       totalRamBytes: 0,
       availableRamBytes: 0,
+      lowMemoryThresholdBytes: 0,
       totalStorageBytes: 0,
       availableStorageBytes: 0,
       androidVersion: Platform.operatingSystemVersion,

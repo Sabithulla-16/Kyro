@@ -78,6 +78,7 @@ class MainActivity : FlutterActivity() {
             "cpuCores" to Runtime.getRuntime().availableProcessors(),
             "totalRamBytes" to memInfo.totalMem,
             "availableRamBytes" to memInfo.availMem,
+            "lowMemoryThresholdBytes" to memInfo.threshold,
             "totalStorageBytes" to totalStorage,
             "availableStorageBytes" to availableStorage,
             "androidVersion" to Build.VERSION.RELEASE,

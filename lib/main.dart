@@ -10,11 +10,37 @@ void main() {
   runApp(const ProviderScope(child: LocalMindApp()));
 }
 
-class LocalMindApp extends ConsumerWidget {
+class LocalMindApp extends ConsumerStatefulWidget {
   const LocalMindApp({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<LocalMindApp> createState() => _LocalMindAppState();
+}
+
+class _LocalMindAppState extends ConsumerState<LocalMindApp>
+    with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      // Refresh Android RAM / storage metrics whenever the user returns to Kyro.
+      ref.invalidate(deviceHardwareInfoProvider);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final router = ref.watch(appRouterProvider);
     final themeMode = ref.watch(themeModeProvider);
 

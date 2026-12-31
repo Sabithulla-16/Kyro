@@ -10,6 +10,7 @@ import '../../../core/theme/app_typography.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/state_view.dart';
 import '../../../core/widgets/status_pill.dart';
+import '../../../services/compatibility/compatibility_service.dart';
 import '../../../services/storage/device_info_service.dart';
 
 /// Screen 2 — Device Compatibility
@@ -49,15 +50,44 @@ class _CompatibilityBody extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
-    final totalRamGb = info.totalRamBytes / (1024 * 1024 * 1024);
-    final readinessLabel = !info.is64Bit && info.sdkInt > 0
-        ? 'Limited (32-bit)'
-        : (totalRamGb >= 6
-              ? 'Ready for 3B–7B'
-              : (totalRamGb >= 3 ? 'Ready for 1B–3B' : 'Check per model'));
-    final readinessTone = !info.is64Bit && info.sdkInt > 0
-        ? StatusTone.warning
-        : StatusTone.success;
+    const compat = ModelCompatibilityService();
+    final fit1b = compat.evaluate(
+      device: info,
+      paramBillions: 1.5,
+      mode: CompatibilityMode.deviceFit,
+    );
+    final fit3b = compat.evaluate(
+      device: info,
+      paramBillions: 3.0,
+      mode: CompatibilityMode.deviceFit,
+    );
+    final fit7b = compat.evaluate(
+      device: info,
+      paramBillions: 7.0,
+      mode: CompatibilityMode.deviceFit,
+    );
+
+    final String readinessLabel;
+    final StatusTone readinessTone;
+    if (!info.is64Bit && info.sdkInt > 0) {
+      readinessLabel = 'Limited (32-bit)';
+      readinessTone = StatusTone.warning;
+    } else if (fit7b.isRecommendedOrCompatible) {
+      readinessLabel = 'Ready for up to 7B (est.)';
+      readinessTone = StatusTone.success;
+    } else if (fit3b.isRecommendedOrCompatible) {
+      readinessLabel = 'Ready for 1B–3B (est.)';
+      readinessTone = StatusTone.success;
+    } else if (fit1b.fitsInRam) {
+      readinessLabel = 'Best for ~1B models (est.)';
+      readinessTone = StatusTone.warning;
+    } else if (fit1b.level == CompatibilityLevel.unknown) {
+      readinessLabel = 'RAM Unknown';
+      readinessTone = StatusTone.neutral;
+    } else {
+      readinessLabel = 'Limited memory';
+      readinessTone = StatusTone.error;
+    }
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(

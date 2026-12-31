@@ -275,26 +275,6 @@ class InferenceSettingsScreen extends ConsumerWidget {
               ),
               const SizedBox(height: AppSpacing.md),
 
-              Container(
-                padding: AppSpacing.cardPadding,
-                decoration: BoxDecoration(
-                  color: p.surface,
-                  borderRadius: AppRadii.cardBorder,
-                  border: Border.all(color: p.border),
-                ),
-                child: SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('GPU acceleration (experimental)'),
-                  subtitle: const Text(
-                    'CPU is the tested baseline. Falls back to CPU if unavailable.',
-                  ),
-                  value: s.gpuEnabled,
-                  onChanged: (v) =>
-                      save(InferenceSettingsCompanion(gpuEnabled: Value(v))),
-                ),
-              ),
-              const SizedBox(height: AppSpacing.md),
-
               _SliderCard(
                 title: 'Temperature',
                 valueLabel: s.temperature.toStringAsFixed(2),

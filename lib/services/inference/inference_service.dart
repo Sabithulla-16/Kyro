@@ -19,6 +19,8 @@ class InferenceMetrics {
     this.contextUsed = 0,
     this.contextTotal = 0,
     this.generationDurationMs = 0,
+    this.reusedTokens = 0,
+    this.ttftMs = 0,
   });
 
   final double tokensPerSecond;
@@ -27,6 +29,8 @@ class InferenceMetrics {
   final int contextUsed;
   final int contextTotal;
   final int generationDurationMs;
+  final int reusedTokens;
+  final int ttftMs;
 
   double get contextUtilization =>
       contextTotal > 0 ? (contextUsed / contextTotal).clamp(0.0, 1.0) : 0.0;
@@ -36,6 +40,7 @@ class InferenceMetrics {
 class GenerationRequest {
   const GenerationRequest({
     required this.messages,
+    this.conversationId,
     this.systemPrompt,
     this.imagePath,
     this.contextLength,
@@ -47,6 +52,7 @@ class GenerationRequest {
   });
 
   final List<({String role, String content})> messages;
+  final String? conversationId;
   final String? systemPrompt;
   final String? imagePath;
   final int? contextLength;
@@ -84,6 +90,7 @@ class InferenceService {
 
   final LocalMindLlamaBindings? _bindings;
   String? _loadedModelId;
+  String? _lastConversationId;
   int _loadedContextLength = 4096;
   DateTime _loadedAtDate = DateTime.now();
   bool _isGenerating = false;
@@ -167,6 +174,7 @@ class InferenceService {
     }
 
     _loadedModelId = modelId;
+    _lastConversationId = null;
     _loadedContextLength = contextLength;
     _loadedAtDate = loadTimestamp;
     AppLogger.instance.info(
@@ -178,7 +186,13 @@ class InferenceService {
   void unloadModel() {
     _bindings?.unloadModel();
     _loadedModelId = null;
+    _lastConversationId = null;
     _isGenerating = false;
+  }
+
+  void clearCache() {
+    _bindings?.clearCache();
+    _lastConversationId = null;
   }
 
   void cancelGeneration() {
@@ -205,6 +219,10 @@ class InferenceService {
   /// fits inside [contextLength]. Always preserves the system prompt and the
   /// latest user message; throws a clear message if the latest message alone
   /// exceeds the available context budget.
+  ///
+  /// When trimming is needed, drops several old turns at once (at least 25% of
+  /// the available budget, or 2 full turns) so the prompt prefix remains stable
+  /// across the next several messages for better KV cache reuse.
   List<({String role, String content})> trimMessagesToBudget({
     required List<({String role, String content})> turns,
     String? systemPrompt,
@@ -229,13 +247,28 @@ class InferenceService {
       );
     }
 
+    // Check if everything fits without trimming.
+    var totalTokens = 0;
+    final turnTokens = <int>[];
+    for (final turn in turns) {
+      final t = countTokens(turn.content) + 8;
+      turnTokens.add(t);
+      totalTokens += t;
+    }
+    if (totalTokens <= budget) {
+      return turns;
+    }
+
+    // Batch eviction target: leave ~25% headroom so the next several turns
+    // reuse the same KV prefix without trimming on every single message.
+    final targetBudget = (budget * 0.75).floor().clamp(latestTokens, budget);
+
     var used = latestTokens;
     final kept = <({String role, String content})>[latest];
     for (var i = turns.length - 2; i >= 0; i--) {
-      final turn = turns[i];
-      final t = countTokens(turn.content) + 8;
-      if (used + t > budget) break;
-      kept.insert(0, turn);
+      final t = turnTokens[i];
+      if (used + t > targetBudget) break;
+      kept.insert(0, turns[i]);
       used += t;
     }
     // Ensure trimmed history never starts with an orphaned assistant turn.
@@ -259,6 +292,23 @@ class InferenceService {
 
     final hasImage =
         request.imagePath != null && request.imagePath!.isNotEmpty && hasVision;
+
+    // Clear KV cache explicitly when switching conversations, changing context
+    // length, or running an image turn.
+    final effectiveCtx =
+        (request.contextLength != null && request.contextLength! > 0)
+        ? request.contextLength!
+        : _loadedContextLength;
+    final switchedConversation =
+        request.conversationId != null &&
+        _lastConversationId != null &&
+        request.conversationId != _lastConversationId;
+    if (switchedConversation ||
+        effectiveCtx != _loadedContextLength ||
+        hasImage) {
+      b.clearCache();
+    }
+    _lastConversationId = request.conversationId;
 
     // 1. Trim oldest turns using the REAL tokenizer to fit context window.
     final List<({String role, String content})> trimmedTurns;
@@ -474,6 +524,8 @@ class InferenceService {
         contextUsed: ptr.ref.contextUsed,
         contextTotal: ptr.ref.contextTotal,
         generationDurationMs: ptr.ref.generationDurationMs,
+        reusedTokens: ptr.ref.reusedTokens,
+        ttftMs: ptr.ref.ttftMs,
       );
       metricsNotifier.value = _lastMetrics;
     } finally {

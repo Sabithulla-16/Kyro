@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/database/app_database.dart';
 import '../../../core/providers/app_providers.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_icons.dart';
@@ -13,11 +14,13 @@ import '../../../core/widgets/state_view.dart';
 import '../../../core/widgets/status_pill.dart';
 import '../../../services/compatibility/compatibility_service.dart';
 import '../../../services/discovery/hf_models.dart';
+import '../../../services/storage/device_info_service.dart';
 import '../../settings/presentation/hf_token_sheet.dart';
 import 'widgets/gated_model_notice_sheet.dart';
 
 /// Screen 6 — Model Details (live file tree, split GGUF grouping, mmproj pairing,
-/// per-quant RAM estimate, and download enqueueing).
+/// unified compatibility preselection, storage check, downloaded badge, and
+/// download enqueueing).
 class ModelDetailsScreen extends ConsumerStatefulWidget {
   const ModelDetailsScreen({super.key, required this.repoId});
   final String repoId;
@@ -29,6 +32,8 @@ class ModelDetailsScreen extends ConsumerStatefulWidget {
 class _ModelDetailsScreenState extends ConsumerState<ModelDetailsScreen> {
   HfModelDetails? _details;
   ModelVariant? _selectedVariant;
+  String? _preselectReason;
+  bool _noRecommendedVariant = false;
   bool _loading = true;
   bool _enqueueing = false;
   String? _error;
@@ -48,27 +53,117 @@ class _ModelDetailsScreenState extends ConsumerState<ModelDetailsScreen> {
       final details = await ref
           .read(hfDiscoveryServiceProvider)
           .fetchModelDetails(widget.repoId);
+      final device = await ref.read(deviceHardwareInfoProvider.future);
+      final settings = await ref.read(databaseProvider).getInferenceSettings();
+      final compat = ref.read(compatibilityServiceProvider);
+
       if (!mounted) return;
+      final selection = _pickBestVariant(
+        details: details,
+        device: device,
+        compat: compat,
+        contextLength: settings.contextLength,
+      );
       setState(() {
         _details = details;
-        _selectedVariant = _pickDefaultVariant(details.variants);
+        _selectedVariant = selection.variant;
+        _preselectReason = selection.reason;
+        _noRecommendedVariant = selection.noneQualifies;
         _loading = false;
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = e.toString();
+        _error = e.toString().replaceFirst('Exception: ', '');
         _loading = false;
       });
     }
   }
 
-  ModelVariant? _pickDefaultVariant(List<ModelVariant> variants) {
-    if (variants.isEmpty) return null;
-    for (final v in variants) {
-      if (v.quantization == 'Q4_K_M') return v;
+  ({ModelVariant? variant, String? reason, bool noneQualifies})
+  _pickBestVariant({
+    required HfModelDetails details,
+    required DeviceHardwareInfo device,
+    required ModelCompatibilityService compat,
+    required int contextLength,
+  }) {
+    final variants = details.variants;
+    if (variants.isEmpty) {
+      return (variant: null, reason: null, noneQualifies: false);
     }
-    return variants.first;
+
+    // Score every variant against deviceFit using the user's context length.
+    final evaluated = <(ModelVariant, CompatibilityEstimate)>[];
+    for (final v in variants) {
+      final est = compat.evaluate(
+        device: device,
+        modelBytes: v.totalBytes,
+        mmprojBytes: v.projectorFile?.sizeBytes ?? 0,
+        contextLength: contextLength,
+        isVision: details.hasVisionCapability,
+        mode: CompatibilityMode.deviceFit,
+      );
+      evaluated.add((v, est));
+    }
+
+    final qualifying = evaluated
+        .where((e) => e.$2.isRecommendedOrCompatible)
+        .toList(growable: false);
+
+    if (qualifying.isNotEmpty) {
+      // Prefer Q4_K_M if it qualifies.
+      for (final pair in qualifying) {
+        if (pair.$1.quantization == 'Q4_K_M') {
+          return (
+            variant: pair.$1,
+            reason:
+                'Preselected Q4_K_M: best quality-to-size balance rated ${pair.$2.level == CompatibilityLevel.recommended ? 'Recommended' : 'Compatible'} for your device.',
+            noneQualifies: false,
+          );
+        }
+      }
+      // Otherwise prefer Recommended over Compatible, then smallest size.
+      final sorted = List.of(qualifying)
+        ..sort((a, b) {
+          final rankA = a.$2.level == CompatibilityLevel.recommended ? 0 : 1;
+          final rankB = b.$2.level == CompatibilityLevel.recommended ? 0 : 1;
+          if (rankA != rankB) return rankA.compareTo(rankB);
+          return a.$1.combinedBytes.compareTo(b.$1.combinedBytes);
+        });
+      final best = sorted.first;
+      return (
+        variant: best.$1,
+        reason:
+            'Preselected ${best.$1.quantization}: rated ${best.$2.level == CompatibilityLevel.recommended ? 'Recommended' : 'Compatible'} for your device memory.',
+        noneQualifies: false,
+      );
+    }
+
+    // No variant qualified as Recommended/Compatible: select the smallest one and suggest a smaller model.
+    final sortedBySize = List.of(evaluated)
+      ..sort((a, b) => a.$1.combinedBytes.compareTo(b.$1.combinedBytes));
+    final smallest = sortedBySize.first;
+    final hasUnknownRam = smallest.$2.level == CompatibilityLevel.unknown;
+    return (
+      variant: smallest.$1,
+      reason: hasUnknownRam
+          ? 'Preselected smallest variant (${smallest.$1.quantization}). RAM metrics could not be read.'
+          : 'No quantization is rated Recommended or Compatible for your device. Consider choosing a smaller model.',
+      noneQualifies: !hasUnknownRam,
+    );
+  }
+
+  Model? _findInstalled(List<Model> installedModels, ModelVariant variant) {
+    final repoLower = widget.repoId.toLowerCase();
+    final quantLower = variant.quantization.toLowerCase();
+    for (final m in installedModels) {
+      if (m.repositoryId.toLowerCase() == repoLower &&
+          m.quantization.toLowerCase() == quantLower &&
+          m.isInstalled) {
+        return m;
+      }
+    }
+    return null;
   }
 
   Future<void> _startDownload() async {
@@ -89,6 +184,79 @@ class _ModelDetailsScreenState extends ConsumerState<ModelDetailsScreen> {
         }
         return;
       }
+    }
+
+    // Refresh device storage & RAM before enqueueing download.
+    ref.invalidate(deviceHardwareInfoProvider);
+    final device = await ref.read(deviceHardwareInfoProvider.future);
+    final settings = await ref.read(databaseProvider).getInferenceSettings();
+    final compat = ref.read(compatibilityServiceProvider);
+
+    final neededBytes = ModelCompatibilityService.requiredDownloadStorageBytes(
+      variant.combinedBytes,
+    );
+    if (device.availableStorageBytes > 0 &&
+        device.availableStorageBytes < neededBytes) {
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Not enough storage'),
+          content: Text(
+            'This download needs ${AppFormatters.bytes(neededBytes)} free '
+            '(including 128 MB safety margin), but only '
+            '${AppFormatters.bytes(device.availableStorageBytes)} is available.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Close'),
+            ),
+            FilledButton(
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                context.push('/settings/storage');
+              },
+              child: const Text('Storage Management'),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+
+    final est = compat.evaluate(
+      device: device,
+      modelBytes: variant.totalBytes,
+      mmprojBytes: variant.projectorFile?.sizeBytes ?? 0,
+      contextLength: settings.contextLength,
+      isVision: details.hasVisionCapability,
+      mode: CompatibilityMode.deviceFit,
+    );
+    if (est.level == CompatibilityLevel.tooLarge) {
+      if (!mounted) return;
+      final proceed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Too large for this device'),
+          content: Text(
+            '${details.summary.displayName} (${variant.quantization}) needs roughly '
+            '${AppFormatters.bytes(est.estimatedRamBytes)} (${est.qualifierLabel}), '
+            'which exceeds your device\'s safe memory budget. Download anyway?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('Download anyway'),
+            ),
+          ],
+        ),
+      );
+      if (proceed != true || !mounted) return;
     }
 
     setState(() => _enqueueing = true);
@@ -119,7 +287,15 @@ class _ModelDetailsScreenState extends ConsumerState<ModelDetailsScreen> {
     final p = context.palette;
     final textTheme = Theme.of(context).textTheme;
     final deviceAsync = ref.watch(deviceHardwareInfoProvider);
+    final settingsAsync = ref.watch(globalInferenceSettingsProvider);
+    final installedModels =
+        ref.watch(installedModelsProvider).valueOrNull ?? const <Model>[];
     final compat = ref.watch(compatibilityServiceProvider);
+    final contextLength = settingsAsync.valueOrNull?.contextLength ?? 4096;
+
+    final selectedInstalled = _selectedVariant != null
+        ? _findInstalled(installedModels, _selectedVariant!)
+        : null;
 
     return Scaffold(
       appBar: AppBar(title: const Text('Model Details')),
@@ -189,6 +365,12 @@ class _ModelDetailsScreenState extends ConsumerState<ModelDetailsScreen> {
                         tone: StatusTone.warning,
                         icon: AppIcons.lock,
                       ),
+                    if (selectedInstalled != null)
+                      const StatusPill(
+                        label: 'Downloaded',
+                        tone: StatusTone.success,
+                        icon: AppIcons.checkCircle,
+                      ),
                   ],
                 ),
                 const SizedBox(height: AppSpacing.lg),
@@ -208,12 +390,19 @@ class _ModelDetailsScreenState extends ConsumerState<ModelDetailsScreen> {
                   ),
                   child: Column(
                     children: [
-                      _InfoLine(
-                        label: 'Parameters',
-                        value: _details!.summary.parameterCount,
+                      if (_details!.summary.parameterCount.isNotEmpty &&
+                          _details!.summary.parameterCount.toLowerCase() !=
+                              'unknown') ...[
+                        _InfoLine(
+                          label: 'Parameters',
+                          value: _details!.summary.parameterCount,
+                        ),
+                        const Divider(height: AppSpacing.lg),
+                      ],
+                      const _InfoLine(
+                        label: 'Format',
+                        value: 'GGUF (llama.cpp)',
                       ),
-                      const Divider(height: AppSpacing.lg),
-                      _InfoLine(label: 'Format', value: 'GGUF (llama.cpp)'),
                       const Divider(height: AppSpacing.lg),
                       _InfoLine(label: 'Licence', value: _details!.licence),
                       const Divider(height: AppSpacing.lg),
@@ -228,10 +417,64 @@ class _ModelDetailsScreenState extends ConsumerState<ModelDetailsScreen> {
                 ),
                 const SizedBox(height: AppSpacing.xl),
 
+                if (_preselectReason != null) ...[
+                  Container(
+                    padding: AppSpacing.cardPadding,
+                    decoration: BoxDecoration(
+                      color: _noRecommendedVariant
+                          ? p.warning.withValues(alpha: 0.1)
+                          : p.elevated,
+                      borderRadius: AppRadii.cardBorder,
+                      border: Border.all(
+                        color: _noRecommendedVariant
+                            ? p.warning.withValues(alpha: 0.4)
+                            : p.border,
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Icon(
+                              _noRecommendedVariant
+                                  ? AppIcons.warning
+                                  : AppIcons.sparkles,
+                              size: 18,
+                              color: _noRecommendedVariant
+                                  ? p.warning
+                                  : p.primary,
+                            ),
+                            const SizedBox(width: AppSpacing.sm),
+                            Expanded(
+                              child: Text(
+                                _preselectReason!,
+                                style: textTheme.bodySmall?.copyWith(
+                                  color: p.text,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (_noRecommendedVariant) ...[
+                          const SizedBox(height: AppSpacing.sm),
+                          TextButton.icon(
+                            onPressed: () => context.push('/explore/search'),
+                            icon: const Icon(AppIcons.search, size: 16),
+                            label: const Text('Find a smaller model'),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.lg),
+                ],
+
                 Text('Available quantizations', style: textTheme.titleMedium),
                 const SizedBox(height: AppSpacing.xs),
                 Text(
-                  'Memory fit values are estimates for a 4K context window.',
+                  'Memory fit values are estimates for a ${contextLength ~/ 1024}K context window.',
                   style: textTheme.bodySmall?.copyWith(color: p.muted),
                 ),
                 const SizedBox(height: AppSpacing.md),
@@ -247,6 +490,10 @@ class _ModelDetailsScreenState extends ConsumerState<ModelDetailsScreen> {
                     Builder(
                       builder: (context) {
                         final selected = _selectedVariant == variant;
+                        final installed = _findInstalled(
+                          installedModels,
+                          variant,
+                        );
                         final device = deviceAsync.valueOrNull;
                         final est = device != null
                             ? compat.evaluate(
@@ -254,7 +501,9 @@ class _ModelDetailsScreenState extends ConsumerState<ModelDetailsScreen> {
                                 modelBytes: variant.totalBytes,
                                 mmprojBytes:
                                     variant.projectorFile?.sizeBytes ?? 0,
+                                contextLength: contextLength,
                                 isVision: _details!.hasVisionCapability,
+                                mode: CompatibilityMode.deviceFit,
                               )
                             : null;
                         final tone = switch (est?.level) {
@@ -263,6 +512,7 @@ class _ModelDetailsScreenState extends ConsumerState<ModelDetailsScreen> {
                           CompatibilityLevel.tight => StatusTone.warning,
                           CompatibilityLevel.tooLarge ||
                           CompatibilityLevel.unsupported => StatusTone.error,
+                          CompatibilityLevel.unknown ||
                           null => StatusTone.neutral,
                         };
 
@@ -298,6 +548,14 @@ class _ModelDetailsScreenState extends ConsumerState<ModelDetailsScreen> {
                                           color: selected ? p.primary : p.text,
                                         ),
                                       ),
+                                      if (installed != null) ...[
+                                        const SizedBox(width: AppSpacing.sm),
+                                        const StatusPill(
+                                          label: 'Downloaded',
+                                          tone: StatusTone.success,
+                                          icon: AppIcons.checkCircle,
+                                        ),
+                                      ],
                                       if (variant.isSplit) ...[
                                         const SizedBox(width: AppSpacing.sm),
                                         StatusPill(
@@ -332,7 +590,7 @@ class _ModelDetailsScreenState extends ConsumerState<ModelDetailsScreen> {
                                       if (est != null)
                                         StatusPill(
                                           label:
-                                              '~${AppFormatters.bytes(est.estimatedRamBytes)} RAM est.',
+                                              '~${AppFormatters.bytes(est.estimatedRamBytes)} RAM (${est.qualifierLabel})',
                                           tone: StatusTone.neutral,
                                           mono: true,
                                         ),
@@ -353,23 +611,48 @@ class _ModelDetailsScreenState extends ConsumerState<ModelDetailsScreen> {
                   ],
 
                 const SizedBox(height: AppSpacing.lg),
-                FilledButton.icon(
-                  onPressed: (_selectedVariant == null || _enqueueing)
-                      ? null
-                      : _startDownload,
-                  icon: _enqueueing
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(AppIcons.downloads),
-                  label: Text(
-                    _selectedVariant == null
-                        ? 'Select a quantization'
-                        : 'Download ${_selectedVariant!.quantization} (${AppFormatters.bytes(_selectedVariant!.combinedBytes)})',
+                if (selectedInstalled != null)
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () => context.push('/models'),
+                          icon: const Icon(AppIcons.layers, size: AppIcons.md),
+                          label: const Text('My Models'),
+                        ),
+                      ),
+                      const SizedBox(width: AppSpacing.sm),
+                      Expanded(
+                        child: FilledButton.icon(
+                          onPressed: () {
+                            ref.read(activeModelIdProvider.notifier).state =
+                                selectedInstalled.id;
+                            context.go('/chat');
+                          },
+                          icon: const Icon(AppIcons.chat, size: AppIcons.md),
+                          label: const Text('Open in Chat'),
+                        ),
+                      ),
+                    ],
+                  )
+                else
+                  FilledButton.icon(
+                    onPressed: (_selectedVariant == null || _enqueueing)
+                        ? null
+                        : _startDownload,
+                    icon: _enqueueing
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(AppIcons.downloads),
+                    label: Text(
+                      _selectedVariant == null
+                          ? 'Select a quantization'
+                          : 'Download ${_selectedVariant!.quantization} (${AppFormatters.bytes(_selectedVariant!.combinedBytes)})',
+                    ),
                   ),
-                ),
               ],
             ),
     );
